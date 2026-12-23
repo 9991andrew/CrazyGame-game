@@ -14,6 +14,7 @@ import { Sim, type GameEvent } from './sim';
 import { UPGRADES } from './upgrades';
 import { WORLDS, type WorldId } from './worlds';
 
+// The keys keep the game's first working title, so existing saves still load.
 const PROFILE_KEY = 'shakedown.profile';
 /** Used by the first prototype, before there were profiles. */
 const OLD_BEST_KEY = 'shakedown.best';

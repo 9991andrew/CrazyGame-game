@@ -1,4 +1,4 @@
-# Shakedown Village (working title)
+# Snow Globe Smash
 
 A browser game for CrazyGames. Monsters invade a tiny village inside a snow globe. Drag to shake the
 globe and slam them into the glass, without shaking so hard that the village breaks.
