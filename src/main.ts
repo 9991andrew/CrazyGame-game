@@ -1,16 +1,20 @@
 import { Sound } from './audio';
-import { STEP } from './config';
-import { Hub } from './hub';
-import { activeGoals, dailyGlobe, dayOf, finishRun, loadProfile } from './meta';
+import { autopilot } from './autopilot';
+import { isBoss, STEP } from './config';
+import { Hub, type Tab } from './hub';
+import {
+  activeGoals, DAILY_WAVE, dailyGlobe, dailyReward, dayOf, finishRun, loadProfile, newProfile, STANDS, streakToday,
+} from './meta';
 import { Renderer } from './render';
 import { Sim, type GameEvent } from './sim';
 import { UPGRADES } from './upgrades';
-import type { WorldId } from './worlds';
+import { WORLDS, type WorldId } from './worlds';
 
 const PROFILE_KEY = 'shakedown.profile';
 /** Used by the first prototype, before there were profiles. */
 const OLD_BEST_KEY = 'shakedown.best';
 const MUTE_KEY = 'shakedown.muted';
+const NO_MUSIC_KEY = 'shakedown.nomusic';
 /** Dragging moves the globe a little further than the pointer, so small wrists work too. */
 const REACH = 1.25;
 
@@ -47,6 +51,8 @@ if (!store.get(PROFILE_KEY)) {
 }
 const save = () => store.set(PROFILE_KEY, JSON.stringify(profile));
 
+/** The menu shows a globe that plays itself. */
+let screen: 'home' | 'run' = 'home';
 let sim = newRun();
 let paused = false;
 let slowFor = 0;
@@ -72,21 +78,54 @@ function showBest(): void {
 
 /** Leaving a run early still banks what it earned. */
 function bankUnfinished(): void {
-  if (sim.phase === 'over' || sim.kills === 0) return;
+  if (screen === 'home' || sim.phase === 'over' || sim.kills === 0) return;
   finishRun(profile, sim.result());
   save();
 }
 
-function start(daily?: number): void {
-  sim = newRun(daily);
+function show(next: 'home' | 'run'): void {
+  screen = next;
+  document.body.dataset.screen = next;
+  renderer.setHome(next === 'home');
+}
+
+function reset(next: Sim): void {
+  sim = next;
   renderer.clear();
   drag = undefined;
   keys.clear();
   announced = new Set();
   paused = false;
   $('choose').hidden = true;
+  $('toast').classList.remove('on');
   hub.close();
   showBest();
+}
+
+function start(daily?: number): void {
+  show('run');
+  reset(newRun(daily));
+}
+
+function goHome(): void {
+  bankUnfinished();
+  show('home');
+  reset(newRun());
+  drawHome();
+}
+
+function drawHome(): void {
+  renderer.stand = STANDS[profile.stand].colors;
+  const best = profile.best[profile.world];
+  $('home-world').textContent = WORLDS[profile.world].name + (best ? `, best ${best.toLocaleString('en')}` : '');
+  const day = today();
+  const streak = streakToday(profile, day);
+  const paid = profile.daily.day === day && profile.daily.paid;
+  const note = document.createElement('small');
+  note.textContent = paid
+    ? `Done today. Streak: ${streak} ${streak === 1 ? 'day' : 'days'}`
+    : `Reach wave ${DAILY_WAVE} for ${dailyReward(streak)} snowflakes`;
+  $('home-daily').replaceChildren(`Daily globe: ${WORLDS[dailyGlobe(day).world].name}`, note);
 }
 
 const hub = new Hub(profile, {
@@ -102,14 +141,21 @@ const hub = new Hub(profile, {
     start(today());
   },
   primary: again,
+  home: goHome,
   bought() {
     sound.chime();
     save();
+    renderer.stand = STANDS[profile.stand].colors;
   },
+  portrait: (canvas, kind, met) => renderer.portrait(canvas, kind, met),
 });
 
 /** The big button on the hub: resume a paused run, or repeat the kind just played. */
 function again(): void {
+  if (screen === 'home') {
+    start();
+    return;
+  }
   if (sim.phase !== 'over') {
     paused = false;
     hub.close();
@@ -117,7 +163,7 @@ function again(): void {
 }
 
 function pause(): void {
-  if (hub.open || sim.phase === 'over') return;
+  if (screen === 'home' || hub.open || sim.phase === 'over') return;
   paused = true;
   sim.aim(0, 0);
   hub.showPaused(sim.result());
@@ -187,14 +233,25 @@ function handle(e: GameEvent): void {
     everKilled = true;
     announceGoals();
     if (e.combo >= 3 || e.kind === 'brute') slowFor = 0.07;
+    if (isBoss(e.kind)) {
+      slowFor = 0.5;
+      sound.tense = false;
+    }
   }
   if (e.type === 'blast') slowFor = 0.1;
-  if (e.type === 'waveStart') announceGoals();
+  if (e.type === 'boss') sound.tense = true;
+  if (e.type === 'waveStart') {
+    sound.tense = false;
+    announceGoals();
+  }
   if (e.type === 'waveClear') {
     announceGoals();
     showChoices();
   }
-  if (e.type === 'gameOver') showGameOver();
+  if (e.type === 'gameOver') {
+    sound.tense = false;
+    showGameOver();
+  }
 }
 
 // Pointer: grab anywhere and drag.
@@ -245,12 +302,18 @@ window.addEventListener('keydown', (e) => {
     aimByKeys();
   } else if (/^Digit[1-3]$/.test(e.code)) pick(Number(e.code[5]) - 1);
   else if (e.code === 'KeyM' && !e.repeat) toggleMute();
-  else if ((e.code === 'Space' || e.code === 'KeyR') && hub.open) {
+  else if (!$('help').hidden) {
+    if (e.code === 'Escape') $('help').hidden = true;
+  } else if (e.code === 'Space' && screen === 'run' && !hub.open) {
+    e.preventDefault();
+    sim.storm();
+  } else if ((e.code === 'Space' || e.code === 'KeyR') && (hub.open || screen === 'home')) {
     if (e.target instanceof HTMLButtonElement && e.code === 'Space') return;
     e.preventDefault();
     again();
   } else if (e.code === 'Escape') {
-    if (hub.open && sim.phase !== 'over') again();
+    if (hub.open && screen === 'home') goHome();
+    else if (hub.open && sim.phase !== 'over') again();
     else pause();
   }
 });
@@ -277,6 +340,62 @@ $('mute').addEventListener('click', () => {
   toggleMute();
   $('mute').blur();
 });
+$('play').addEventListener('click', () => {
+  sound.unlock();
+  start();
+});
+$('home-daily').addEventListener('click', () => {
+  sound.unlock();
+  start(today());
+});
+for (const door of document.querySelectorAll<HTMLButtonElement>('[data-open]')) {
+  door.addEventListener('click', () => {
+    sound.unlock();
+    hub.browse(door.dataset.open as Tab);
+  });
+}
+$('storm').addEventListener('click', () => {
+  sim.storm();
+  $('storm').blur();
+});
+
+let eraseArmed = false;
+function drawSettings(): void {
+  $('set-sound').textContent = `Sound: ${sound.muted ? 'off' : 'on'}`;
+  $('set-sound').setAttribute('aria-checked', String(!sound.muted));
+  $('set-music').textContent = `Music: ${sound.musicOn ? 'on' : 'off'}`;
+  $('set-music').setAttribute('aria-checked', String(sound.musicOn));
+  $('set-reset').textContent = eraseArmed ? 'Tap again to erase everything' : 'Erase progress';
+}
+$('help-open').addEventListener('click', () => {
+  sound.unlock();
+  eraseArmed = false;
+  drawSettings();
+  $('help').hidden = false;
+});
+$('help-close').addEventListener('click', () => ($('help').hidden = true));
+$('set-sound').addEventListener('click', () => {
+  toggleMute();
+  drawSettings();
+});
+$('set-music').addEventListener('click', () => {
+  sound.setMusic(!sound.musicOn);
+  store.set(NO_MUSIC_KEY, sound.musicOn ? '' : '1');
+  drawSettings();
+});
+$('set-reset').addEventListener('click', () => {
+  if (eraseArmed) {
+    Object.assign(profile, newProfile());
+    save();
+    goHome();
+  }
+  eraseArmed = !eraseArmed;
+  drawSettings();
+});
+document.addEventListener('visibilitychange', () => {
+  sound.sleep(document.hidden);
+  if (document.hidden) pause();
+});
 $('menu').addEventListener('click', () => {
   sound.unlock();
   $('menu').blur();
@@ -300,15 +419,25 @@ function frame(now: number): void {
   if (!paused) owed += dt;
   while (owed >= STEP) {
     owed -= STEP;
+    if (screen === 'home') {
+      if (sim.phase === 'over') reset(newRun());
+      if (!drag && keys.size === 0) autopilot(sim);
+      sim.step();
+      for (const e of sim.takeEvents()) if (e.type !== 'waveStart') renderer.onEvent(e);
+      continue;
+    }
     sim.step();
     for (const e of sim.takeEvents()) handle(e);
   }
   renderer.draw(sim, paused ? 0 : dt);
   $('score').textContent = sim.score.toLocaleString('en');
   $('wave').textContent = sim.daily === undefined ? `Wave ${sim.wave}` : `Daily, wave ${sim.wave}`;
+  $('storm-fill').style.height = `${Math.round(sim.charge * 100)}%`;
+  $<HTMLButtonElement>('storm').disabled = sim.charge < 1;
   $('hint').style.opacity = everKilled ? '0' : '1';
 }
 
 if (store.get(MUTE_KEY)) setMuted(true);
-showBest();
+if (store.get(NO_MUSIC_KEY)) sound.setMusic(false);
+goHome();
 requestAnimationFrame(frame);

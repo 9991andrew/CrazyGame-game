@@ -1,13 +1,17 @@
+import { NAMES, type MonsterKind } from './config';
 import {
-  activeGoals, buyPerk, buyWorld, dailyGlobe, dailyReward, PERK_IDS, perkCost, PERKS, streakToday, DAILY_WAVE,
+  activeGoals, BOOK, buyPerk, buyWorld, DAILY_WAVE, dailyGlobe, dailyReward, PERK_IDS, perkCost, PERKS,
+  STAND_IDS, STANDS, STAR_PAY, starsAt, starsFor, streakToday, useStand,
   type GoalView, type Payout, type Profile, type RunResult,
 } from './meta';
 import { WORLD_IDS, WORLDS, type WorldId } from './worlds';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const num = (n: number) => n.toLocaleString('en');
-type Tab = 'goals' | 'perks' | 'globes';
+export type Tab = 'goals' | 'perks' | 'globes' | 'book';
 type Child = Node | string;
+
+const STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3 7 7 .500-5.500 4.700 1.800 7.300L12 17.500 5.700 21.500l1.800-7.300L2 9.500 9 9z"/></svg>';
 
 function el(tag: string, className = '', ...children: Child[]): HTMLElement {
   const node = document.createElement(tag);
@@ -29,7 +33,9 @@ export interface HubActions {
   playDaily(): void;
   /** The big button: another run, or back to the paused one. */
   primary(): void;
+  home(): void;
   bought(): void;
+  portrait(canvas: HTMLCanvasElement, kind: MonsterKind, met: boolean): void;
   today(): number;
 }
 
@@ -48,6 +54,7 @@ export class Hub {
       });
     }
     $('again').addEventListener('click', () => actions.primary());
+    $('to-home').addEventListener('click', () => actions.home());
   }
 
   get open(): boolean {
@@ -56,6 +63,17 @@ export class Hub {
 
   close(): void {
     $('hub').hidden = true;
+  }
+
+  /** Opened from the main menu, with no run behind it. */
+  browse(tab: Tab): void {
+    this.payout = undefined;
+    this.run = undefined;
+    this.tab = tab;
+    $('title').textContent = '';
+    for (const id of ['final', 'final-best', 'final-stats', 'earned']) $(id).textContent = '';
+    $('again').textContent = 'Play';
+    this.show();
   }
 
   showPaused(run: RunResult): void {
@@ -98,8 +116,9 @@ export class Hub {
       button.setAttribute('aria-selected', String(button.dataset.tab === this.tab));
     }
     $('flakes').replaceChildren(flakes(this.profile.flakes));
+    $('title').hidden = !$('title').textContent;
     $('next').textContent = this.nextUp();
-    const rows = this.tab === 'goals' ? this.goalRows() : this.tab === 'perks' ? this.perkRows() : this.globeRows();
+    const rows = this.tab === 'goals' ? this.goalRows() : this.tab === 'perks' ? this.perkRows() : this.tab === 'book' ? this.bookRows() : this.globeRows();
     $('list').replaceChildren(...rows);
   }
 
@@ -167,7 +186,7 @@ export class Hub {
 
   private globeRows(): HTMLElement[] {
     const p = this.profile;
-    return WORLD_IDS.map((id) => {
+    const globes = WORLD_IDS.map((id) => {
       const w = WORLDS[id];
       const ball = el('div', 'ball');
       ball.style.background = `linear-gradient(${w.look.sky.join(',')} 68%, ${w.look.ground} 68%)`;
@@ -181,6 +200,41 @@ export class Hub {
           : this.button(flakes(w.cost), () => {
             if (buyWorld(p, id)) this.purchased();
           }, w.cost <= p.flakes));
+    });
+    const stands = STAND_IDS.map((id) => {
+      const stand = STANDS[id];
+      const [wood, edge] = stand.colors;
+      const ball = el('div', 'ball');
+      ball.style.background = `linear-gradient(${wood} 65%, ${edge} 65%)`;
+      const owned = p.stands.includes(id);
+      const using = p.stand === id;
+      return el('div', 'row art', ball,
+        el('div', '', stand.name, el('small', '', 'Stand, just for looks.')),
+        this.button(using ? 'In use' : owned ? 'Use' : flakes(stand.cost), () => {
+          if (useStand(p, id)) this.purchased();
+        }, !using && (owned || stand.cost <= p.flakes)));
+    });
+    return [...globes, el('div', 'head', 'Stands'), ...stands];
+  }
+
+  private bookRows(): HTMLElement[] {
+    return BOOK.map((kind) => {
+      const count = this.profile.book[kind] ?? 0;
+      const met = count > 0;
+      const have = starsFor(kind, count);
+      const next = starsAt(kind)[have];
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 112;
+      this.actions.portrait(canvas, kind, met);
+      const stars = el('div', 'stars');
+      stars.setAttribute('aria-label', `${have} of 3 stars`);
+      stars.innerHTML = [0, 1, 2].map((i) => `<span class="${i < have ? 'on' : ''}">${STAR}</span>`).join('');
+      const goal = next === undefined ? 'All stars earned.' : `Next star at ${num(next)}, pays ${STAR_PAY[have]}.`;
+      return el('div', 'row art', canvas,
+        el('div', '', met ? NAMES[kind].name : 'Not met yet',
+          el('small', '', met ? NAMES[kind].tip : 'Squash one to add it.'),
+          el('small', '', met ? `${num(count)} squashed. ${goal}` : '')),
+        stars);
     });
   }
 

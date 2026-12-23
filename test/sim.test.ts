@@ -82,6 +82,59 @@ describe('rules', () => {
   });
 });
 
+describe('bosses and new monsters', () => {
+  const toWave = (sim: Sim, wave: number) => {
+    for (let t = 0; sim.wave < wave && t < 300; t += STEP) {
+      if (sim.phase === 'choosing') sim.choose(0);
+      for (const h of sim.houses) h.hp = HOUSE_HP;
+      careful(sim, t);
+      sim.step();
+    }
+  };
+
+  it('sends a king on wave 5 and a queen on wave 10, and both can be beaten', () => {
+    const sim = new Sim(2);
+    toWave(sim, 11);
+    expect(sim.wave).toBe(11);
+    expect(sim.byKind.king).toBe(1);
+    expect(sim.byKind.queen).toBe(1);
+  });
+
+  it('lets a monster on a roof bite and then fall when the house goes', () => {
+    const sim = new Sim(1);
+    const house = sim.houses[1]!;
+    const grub = sim.spawn('grub', { x: house.x, y: 60 });
+    steps(sim, 3);
+    expect(house.hp).toBeLessThan(HOUSE_HP);
+    house.hp = 0;
+    steps(sim, 1);
+    expect(grub.y).toBeGreaterThan(125);
+  });
+
+  it('only hurts ghosts while they are solid', () => {
+    const sim = new Sim(1);
+    const ghost = sim.spawn('ghost', { x: 0, y: -100 });
+    ghost.age = 3;
+    sim.charge = 1;
+    sim.storm();
+    expect(ghost.hp).toBe(1);
+    ghost.age = 0;
+    sim.charge = 1;
+    sim.storm();
+    expect(ghost.hp).toBeLessThanOrEqual(0);
+  });
+
+  it('splits a slime in two and needs a full charge for a storm', () => {
+    const sim = new Sim(1);
+    sim.spawn('slime', { x: 0, y: -100 });
+    expect(sim.storm()).toBe(false);
+    sim.charge = 1;
+    expect(sim.storm()).toBe(true);
+    expect(sim.charge).toBeLessThan(1);
+    expect(sim.monsters.filter((m) => m.kind === 'blob')).toHaveLength(2);
+  });
+});
+
 describe('balance', () => {
   it('ends the game if the player does nothing, but not at once', () => {
     for (const seed of SEEDS) {

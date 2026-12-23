@@ -1,4 +1,4 @@
-import type { MonsterKind } from './config';
+import { KINDS, type MonsterKind } from './config';
 import { WORLDS, WORLD_IDS, type WorldId } from './worlds';
 
 /** Everything that outlives a run. Pure data and functions, so storage can change later. */
@@ -14,6 +14,26 @@ export const PERKS: Record<PerkId, { name: string; text: string; costs: number[]
   gift: { name: 'Head start', text: 'Begin each run with a random power-up.', costs: [250] },
 };
 export const PERK_IDS = Object.keys(PERKS) as PerkId[];
+
+/** Looks only. The three colours are the wood, its shaded edge and the plate. */
+export type StandId = 'cherry' | 'pine' | 'mint' | 'royal' | 'gold';
+export const STANDS: Record<StandId, { name: string; cost: number; colors: [string, string, string] }> = {
+  cherry: { name: 'Cherry wood', cost: 0, colors: ['#6d2a2c', '#4b1a22', '#e9b64a'] },
+  pine: { name: 'Honey pine', cost: 80, colors: ['#d08a3e', '#9c5f22', '#fff1cf'] },
+  mint: { name: 'Mint enamel', cost: 200, colors: ['#4fbf9f', '#27856c', '#ffffff'] },
+  royal: { name: 'Royal velvet', cost: 500, colors: ['#5a3fc0', '#38228a', '#ffd84d'] },
+  gold: { name: 'Solid gold', cost: 2500, colors: ['#ffce3d', '#cf9410', '#fff6d0'] },
+};
+export const STAND_IDS = Object.keys(STANDS) as StandId[];
+
+/** Squash counts that earn a star in the monster book, and what each star pays. */
+export const BOOK_STARS = [10, 60, 250];
+export const RARE_STARS = [1, 5, 20];
+export const STAR_PAY = [15, 40, 100];
+export const BOOK = Object.keys(KINDS) as MonsterKind[];
+export const starsAt = (kind: MonsterKind): number[] =>
+  kind === 'gold' || kind === 'king' || kind === 'queen' ? RARE_STARS : BOOK_STARS;
+export const starsFor = (kind: MonsterKind, count: number): number => starsAt(kind).filter((n) => count >= n).length;
 
 /** What a finished run reports. */
 export interface RunResult {
@@ -49,6 +69,7 @@ const GOALS = {
   calm: { text: (n) => `Reach wave ${n} without a quake`, target: (l) => 5 + 2 * l, value: (r) => r.calmWave },
   bats: { text: (n) => `Swat ${n} bats`, target: (l) => 15 * (l + 1), total: true, value: (r) => r.byKind.bat ?? 0 },
   bombs: { text: (n) => `Set off ${n} bombs`, target: (l) => 6 * (l + 1), total: true, value: (r) => r.byKind.bomb ?? 0 },
+  bosses: { text: (n) => (n === 1 ? 'Beat a boss' : `Beat ${n} bosses`), target: (l) => 1 + 2 * l, total: true, value: (r) => (r.byKind.king ?? 0) + (r.byKind.queen ?? 0) },
   brutes: { text: (n) => `Squash ${n} brutes`, target: (l) => 3 * (l + 1), total: true, value: (r) => r.byKind.brute ?? 0 },
 } satisfies Record<string, GoalKind>;
 export type GoalId = keyof typeof GOALS;
@@ -63,6 +84,10 @@ export interface Profile {
   owned: WorldId[];
   best: Partial<Record<WorldId, number>>;
   perks: Partial<Record<PerkId, number>>;
+  stand: StandId;
+  stands: StandId[];
+  /** How many of each monster were ever squashed. */
+  book: Partial<Record<MonsterKind, number>>;
   /** The first three are active. A finished goal goes to the back, one level harder. */
   goals: { id: GoalId; level: number; progress: number }[];
   daily: { day: number; best: number; paid: boolean; streak: number };
@@ -71,6 +96,7 @@ export interface Profile {
 export function newProfile(): Profile {
   return {
     version: 1, flakes: 0, runs: 0, world: 'village', owned: ['village'], best: {}, perks: {},
+    stand: 'cherry', stands: ['cherry'], book: {},
     goals: GOAL_IDS.map((id) => ({ id, level: 0, progress: 0 })),
     daily: { day: 0, best: 0, paid: false, streak: 0 },
   };
@@ -95,6 +121,9 @@ export function loadProfile(text: string | null): Profile {
   if (raw.world && p.owned.includes(raw.world)) p.world = raw.world;
   for (const id of WORLD_IDS) if (whole(raw.best?.[id])) p.best[id] = whole(raw.best?.[id]);
   for (const id of PERK_IDS) if (whole(raw.perks?.[id])) p.perks[id] = whole(raw.perks?.[id], PERKS[id].costs.length);
+  if (Array.isArray(raw.stands)) p.stands = STAND_IDS.filter((id) => id === 'cherry' || raw.stands!.includes(id));
+  if (raw.stand && p.stands.includes(raw.stand)) p.stand = raw.stand;
+  for (const id of BOOK) if (whole(raw.book?.[id])) p.book[id] = whole(raw.book?.[id]);
   if (Array.isArray(raw.goals)) {
     const seen = new Set<GoalId>();
     const kept: Profile['goals'] = [];
@@ -145,6 +174,8 @@ export interface Payout {
   run: number;
   goals: GoalView[];
   daily: number;
+  /** Paid for new stars in the monster book. */
+  stars: number;
   total: number;
   record: boolean;
 }
@@ -180,10 +211,19 @@ export function finishRun(p: Profile, r: RunResult): Payout {
     if (record) p.best[r.world] = r.score;
   }
 
-  const total = run + daily + goals.reduce((sum, g) => sum + (g.done ? g.reward : 0), 0);
+  let stars = 0;
+  for (const kind of BOOK) {
+    const had = p.book[kind] ?? 0;
+    const now = had + (r.byKind[kind] ?? 0);
+    if (now === had) continue;
+    p.book[kind] = now;
+    for (let s = starsFor(kind, had); s < starsFor(kind, now); s++) stars += STAR_PAY[s]!;
+  }
+
+  const total = run + daily + stars + goals.reduce((sum, g) => sum + (g.done ? g.reward : 0), 0);
   p.flakes += total;
   p.runs += 1;
-  return { run, goals, daily, total, record };
+  return { run, goals, daily, stars, total, record };
 }
 
 export function perkCost(p: Profile, id: PerkId): number | undefined {
@@ -202,5 +242,16 @@ export function buyWorld(p: Profile, id: WorldId): boolean {
   if (p.owned.includes(id) || WORLDS[id].cost > p.flakes) return false;
   p.flakes -= WORLDS[id].cost;
   p.owned.push(id);
+  return true;
+}
+
+/** Buys a stand, or puts one already owned under the globe. */
+export function useStand(p: Profile, id: StandId): boolean {
+  if (!p.stands.includes(id)) {
+    if (STANDS[id].cost > p.flakes) return false;
+    p.flakes -= STANDS[id].cost;
+    p.stands.push(id);
+  }
+  p.stand = id;
   return true;
 }

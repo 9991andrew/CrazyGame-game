@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { STEP } from '../src/config';
 import {
-  activeGoals, buyPerk, buyWorld, dailyGlobe, dailyReward, finishRun, loadProfile, newProfile, type RunResult,
+  activeGoals, buyPerk, buyWorld, dailyGlobe, dailyReward, finishRun, loadProfile, newProfile, useStand, type RunResult,
 } from '../src/meta';
 import { Sim } from '../src/sim';
 import { WORLD_IDS } from '../src/worlds';
@@ -36,7 +36,7 @@ describe('goals', () => {
 describe('daily globe', () => {
   it('is the same for everyone on a day and rotates through the worlds', () => {
     expect(dailyGlobe(20000)).toEqual(dailyGlobe(20000));
-    expect(new Set([0, 1, 2, 3].map((d) => dailyGlobe(20000 + d).world)).size).toBe(4);
+    expect(new Set(WORLD_IDS.map((_, d) => dailyGlobe(20000 + d).world)).size).toBe(WORLD_IDS.length);
     const a = new Sim(dailyGlobe(20000).seed, { world: dailyGlobe(20000).world, daily: 20000 });
     const b = new Sim(dailyGlobe(20000).seed, { world: dailyGlobe(20000).world, daily: 20000 });
     play(a, careful, 60);
@@ -78,6 +78,25 @@ describe('spending and saving', () => {
     for (const bad of [null, '', '{', '7', '{"flakes":"lots","goals":[null,{"id":"x"}],"owned":["mars"],"world":"mars"}']) {
       expect(loadProfile(bad)).toEqual(newProfile());
     }
+  });
+});
+
+describe('collecting', () => {
+  it('pays for each new star in the monster book once', () => {
+    const p = newProfile();
+    expect(finishRun(p, result({ byKind: { grub: 9 } })).stars).toBe(0);
+    expect(finishRun(p, result({ byKind: { grub: 1, king: 1 } })).stars).toBe(30);
+    expect(finishRun(p, result({ byKind: { grub: 1 } })).stars).toBe(0);
+    expect(p.book).toEqual({ grub: 11, king: 1 });
+  });
+
+  it('charges for a stand once and lets it be swapped freely', () => {
+    const p = newProfile();
+    expect(useStand(p, 'pine')).toBe(false);
+    p.flakes = 100;
+    expect(useStand(p, 'pine') && useStand(p, 'cherry') && useStand(p, 'pine')).toBe(true);
+    expect([p.flakes, p.stand]).toEqual([20, 'pine']);
+    expect(loadProfile(JSON.stringify(p))).toEqual(p);
   });
 });
 

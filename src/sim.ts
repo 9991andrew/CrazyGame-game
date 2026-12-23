@@ -1,6 +1,7 @@
 import {
-  COMBO_TIME, DAMPING, FLING, GOLD_CHANCE, GOLD_STAY, GRAVITY, GROUND_Y, HOUSE_H, HOUSE_HP, HOUSE_HURT_SPEED, HOUSE_W, HOUSE_X,
-  HURT_SPEED, KINDS, MAX_OFFSET, MAX_SPEED, QUAKE_DAMAGE, RADIUS, SPRING, STEP,
+  BOSS_EVERY, BOSS_GROWTH, COMBO_TIME, DAMPING, FLING, GOLD_CHANCE, GOLD_STAY, GRAVITY, GROUND_Y, HOUSE_H, HOUSE_HP, HOUSE_HURT_SPEED, HOUSE_W, HOUSE_X,
+  HURT_SPEED, isBoss, isFlyer, KINDS, MAX_OFFSET, MAX_SPEED, MINION_TIME, QUAKE_DAMAGE, RADIUS, SPRING,
+  STEP, STORM_DAMAGE, STORM_PER_KILL,
   STRAIN_DECAY, STRAIN_FREE_ACCEL, STRAIN_GAIN, type MonsterKind,
 } from './config';
 import type { PerkId, RunResult } from './meta';
@@ -25,6 +26,11 @@ export interface Monster {
   spin: number;
   /** Seconds since it was last hurt, for the flash. */
   hurtAgo: number;
+  maxHp: number;
+  /** Seconds since it arrived. */
+  age: number;
+  /** Seconds until a boss calls for help. */
+  callIn: number;
   /** Seconds until a golden monster escapes. */
   leavesIn: number;
 }
@@ -44,6 +50,8 @@ export type GameEvent =
   | { type: 'houseHurt'; x: number; y: number; damage: number }
   | { type: 'houseLost'; x: number; y: number }
   | { type: 'quake' }
+  | { type: 'storm' }
+  | { type: 'boss'; kind: MonsterKind }
   | { type: 'escaped'; x: number; y: number }
   | { type: 'waveStart'; wave: number }
   | { type: 'waveClear'; wave: number }
@@ -58,6 +66,9 @@ export interface RunOptions {
   daily?: number;
 }
 
+/** Ghosts drift in and out. While faded, nothing can touch them. */
+export const isFaded = (m: Monster): boolean => m.kind === 'ghost' && m.age % 3.6 > 2.2;
+
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 /** The whole game without any drawing or sound. It only ever advances in fixed steps. */
@@ -70,6 +81,8 @@ export class Sim {
   comboLeft = 0;
   bestCombo = 0;
   strain = 0;
+  /** Snowstorm charge. At 1 it can be let loose. */
+  charge = 0;
   time = 0;
   monsters: Monster[] = [];
   houses: House[];
@@ -157,6 +170,23 @@ export class Sim {
     return out;
   }
 
+  /** Hits and throws every monster at once. */
+  storm(): boolean {
+    if (this.phase !== 'playing' || this.charge < 1) return false;
+    this.charge = 0;
+    this.events.push({ type: 'storm' });
+    for (const m of [...this.monsters]) {
+      if (m.hp <= 0 || m.state === 'emerging') continue;
+      m.state = 'free';
+      m.timer = 0;
+      m.biting = false;
+      m.vx += this.rng.range(-500, 500);
+      m.vy -= this.rng.range(500, 900);
+      this.hurt(m, STORM_DAMAGE);
+    }
+    return true;
+  }
+
   step(): void {
     const dt = STEP;
     this.moveGlobe(dt);
@@ -215,9 +245,10 @@ export class Sim {
     if (this.quakes === 0) this.calmWave = this.wave;
     const golden = this.wave > 1 && this.rng.next() < GOLD_CHANCE * (1 + this.perk('luck') * 0.5);
     this.goldIn = golden ? this.rng.range(1.5, 4) : Infinity;
-    let budget = 2 + this.wave * 2.8;
+    const boss = this.wave % BOSS_EVERY === 0;
+    let budget = (2 + this.wave * 2.8) * (boss ? 0.5 : 1);
     const kinds = (Object.keys(KINDS) as MonsterKind[]).filter((k) => KINDS[k].wave <= this.wave);
-    this.queue = [];
+    this.queue = boss ? [this.wave % (BOSS_EVERY * 2) === 0 ? 'queen' : 'king'] : [];
     // Introduce each new kind by opening its first wave with one.
     const debut = kinds.find((k) => KINDS[k].wave === this.wave);
     if (debut) {
@@ -225,8 +256,9 @@ export class Sim {
       budget -= KINDS[debut].cost;
     }
     while (budget >= 1) {
-      const swarm = this.wave > 1 && this.rng.next() < this.world.batShare && KINDS.bat.cost <= budget;
-      const kind = swarm ? 'bat' : this.rng.pick(kinds.filter((k) => KINDS[k].cost <= budget));
+      const fav = this.world.favourite;
+      const more = fav && this.wave > 1 && this.rng.next() < fav.share && KINDS[fav.kind].cost <= budget;
+      const kind = more ? fav.kind : this.rng.pick(kinds.filter((k) => KINDS[k].cost <= budget));
       this.queue.push(kind);
       budget -= KINDS[kind].cost;
     }
@@ -281,19 +313,26 @@ export class Sim {
 
   spawn(kind: MonsterKind, at?: { x: number; y: number }): Monster {
     const stats = KINDS[kind];
-    const flying = kind === 'bat';
+    const flying = isFlyer(kind);
+    const boss = isBoss(kind);
+    // Everything toughens up late on, so even a fully upgraded run ends.
+    const late = 1 + Math.max(0, this.wave - 12) * 0.07;
+    const hp = (stats.hp + (boss ? (this.wave / BOSS_EVERY - 1) * BOSS_GROWTH : 0)) * late;
     const side = this.rng.next() < 0.5 ? -1 : 1;
     // Gaps between houses only fit small monsters; large ones start at the rim.
     const gaps = [-90, 0, 90];
     const inGap = !flying && kind !== 'gold' && stats.radius < 19 && this.rng.next() < 0.3;
-    const x = at?.x ?? (inGap ? this.rng.pick(gaps) : side * this.rng.range(flying ? 40 : 212, 238));
+    const x = at?.x ?? (inGap ? this.rng.pick(gaps) : side * this.rng.range(flying ? 40 : 212, kind === 'slime' ? 230 : 238));
     const y = at?.y ?? (flying ? this.rng.range(-190, -120) : GROUND_Y - stats.radius);
+    // The king drops in from the top of the globe.
+    const dropIn = kind === 'king' && !at;
     const m: Monster = {
-      id: this.nextId++, kind, x, y, vx: 0, vy: 0, hp: stats.hp,
+      id: this.nextId++, kind, x: dropIn ? side * 90 : x, y: dropIn ? -170 : y, vx: 0, vy: 0, hp, maxHp: hp, age: 0, callIn: 3,
       state: at ? 'free' : 'emerging', timer: 0.8, biteIn: 1, biting: false,
       facing: -side, spin: 0, hurtAgo: 9, leavesIn: GOLD_STAY,
     };
     this.monsters.push(m);
+    if (boss) this.events.push({ type: 'boss', kind });
     return m;
   }
 
@@ -301,6 +340,8 @@ export class Sim {
     const stats = KINDS[m.kind];
     const g = this.globe;
     m.hurtAgo += dt;
+    m.age += dt;
+    if (isBoss(m.kind) && m.state !== 'emerging') this.callHelp(m, dt);
     if (m.state === 'emerging') {
       m.timer -= dt;
       if (m.timer <= 0) m.state = 'active';
@@ -339,9 +380,10 @@ export class Sim {
 
     const settled = Math.hypot(m.vx, m.vy) < 60 && Math.hypot(g.ax, g.ay) < stats.grip;
     const grounded = m.y > GROUND_Y - stats.radius - 2;
-    m.timer = settled && (grounded || m.kind === 'bat') ? m.timer + dt : 0;
-    // Bats catch themselves in the air instead of waiting to land.
-    if (m.kind === 'bat' && Math.hypot(g.ax, g.ay) < 1500 && speed < 260) m.timer += dt * 0.6;
+    const flyer = isFlyer(m.kind);
+    m.timer = settled && (grounded || flyer || this.roofUnder(m)) ? m.timer + dt : 0;
+    // Flyers catch themselves in the air instead of waiting to land.
+    if (flyer && Math.hypot(g.ax, g.ay) < 1500 && speed < 260) m.timer += dt * 0.6;
     if (m.timer > 0.3) {
       m.state = 'active';
       m.vx = 0;
@@ -349,6 +391,23 @@ export class Sim {
       m.spin = 0;
       m.timer = 0;
     }
+  }
+
+  private callHelp(m: Monster, dt: number): void {
+    m.callIn -= dt;
+    if (m.callIn > 0) return;
+    m.callIn = MINION_TIME;
+    if (this.monsters.length >= 9) return;
+    if (m.kind === 'king') this.spawn('grub');
+    else this.spawn('bomb', { x: m.x * 0.9, y: Math.min(60, m.y + KINDS.queen.radius + 20) });
+  }
+
+  /** The standing house a monster is sitting on, if any. */
+  private roofUnder(m: Monster): House | undefined {
+    const r = KINDS[m.kind].radius;
+    if (m.y > GROUND_Y - HOUSE_H - r * 0.5) return undefined;
+    if (m.y < GROUND_Y - HOUSE_H - r - 3) return undefined;
+    return this.houses.find((h) => h.hp > 0 && Math.abs(h.x - m.x) < HOUSE_W / 2 + r);
   }
 
   /** Golden monsters ignore the houses, dash back and forth, then dig themselves out. */
@@ -373,9 +432,10 @@ export class Sim {
     const house = standing.reduce((a, b) => (Math.abs(b.x - m.x) < Math.abs(a.x - m.x) ? b : a));
     const pace = stats.speed * this.world.pace * (1 + this.wave * 0.03) * Math.pow(0.8, this.level('treacle'));
     let reached: boolean;
-    if (m.kind === 'bat') {
+    let prey = house;
+    if (isFlyer(m.kind)) {
       const dx = house.x - m.x;
-      const dy = GROUND_Y - HOUSE_H - stats.radius - 14 - m.y;
+      const dy = GROUND_Y - HOUSE_H - stats.radius - (m.kind === 'bat' ? 14 : 4) - m.y;
       const dist = Math.hypot(dx, dy);
       reached = dist < 6;
       if (!reached) {
@@ -383,6 +443,17 @@ export class Sim {
         m.y += (dy / dist) * pace * dt;
       }
       if (Math.abs(dx) > 1) m.facing = Math.sign(dx);
+    } else if (m.y < GROUND_Y - stats.radius - 2) {
+      // Up on a roof: gnaw from there, and fall once the house is gone.
+      const under = this.roofUnder(m);
+      if (!under) {
+        m.state = 'free';
+        m.timer = 0;
+        m.biting = false;
+        return;
+      }
+      prey = under;
+      reached = true;
     } else {
       const reach = HOUSE_W / 2 + stats.radius;
       const dx = house.x - m.x;
@@ -403,10 +474,11 @@ export class Sim {
       return;
     }
     m.biteIn = 1.3;
-    this.hurtHouse(house, stats.bite);
+    this.hurtHouse(prey, stats.bite);
   }
 
   private hitHouses(m: Monster): void {
+    if (isFaded(m)) return;
     const r = KINDS[m.kind].radius;
     for (const h of this.houses) {
       if (h.hp <= 0) continue;
@@ -436,7 +508,7 @@ export class Sim {
       if (into > HOUSE_HURT_SPEED && h.safeFor <= 0) {
         h.safeFor = 0.35;
         const soft = Math.pow(0.6, this.level('padding'));
-        const heft = m.kind === 'brute' ? 2 : 1;
+        const heft = m.kind === 'brute' || m.kind === 'king' ? 2 : 1;
         this.hurtHouse(h, Math.min(16, (into - HOUSE_HURT_SPEED) * 0.022) * soft * heft);
       }
       this.slam(m, into, 0.6, false);
@@ -462,7 +534,7 @@ export class Sim {
     const ny = -m.y / dist;
     m.x = -nx * reach;
     m.y = -ny * reach;
-    const into = this.bounce(m, nx, ny, 0.42 + this.level('bouncy') * 0.2);
+    const into = this.bounce(m, nx, ny, Math.min(0.92, 0.42 + this.world.bounce + this.level('bouncy') * 0.2));
     const dome = m.y < -120 ? 1 + this.level('spikes') : 1;
     this.slam(m, into, dome, true);
   }
@@ -485,7 +557,7 @@ export class Sim {
   }
 
   private hurt(m: Monster, damage: number): void {
-    if (m.hp <= 0 || damage < 0.05) return;
+    if (m.hp <= 0 || damage < 0.05 || isFaded(m)) return;
     m.hp -= damage;
     m.hurtAgo = 0;
     if (m.hp <= 0.02) this.kill(m);
@@ -501,6 +573,17 @@ export class Sim {
     const points = KINDS[m.kind].score * this.combo;
     this.score += points;
     this.events.push({ type: 'kill', x: m.x, y: m.y, kind: m.kind, points, combo: this.combo });
+    if (this.charge < 1) {
+      const gain = isBoss(m.kind) ? 0.5 : STORM_PER_KILL;
+      this.charge = Math.min(1, this.charge + gain * (1 + this.level('gale') * 0.4));
+    }
+    if (m.kind === 'slime') {
+      for (const s of [-1, 1]) {
+        const blob = this.spawn('blob', { x: m.x + s * 8, y: m.y });
+        blob.vx = s * 220;
+        blob.vy = -260;
+      }
+    }
     if (m.kind === 'bomb') this.blast(m.x, m.y);
     for (let i = 0; i < this.level('spark'); i++) this.zap(m);
   }
@@ -547,7 +630,7 @@ export class Sim {
         const b = list[j]!;
         if (a.hp <= 0 || b.hp <= 0) continue;
         if (a.state !== 'free' && b.state !== 'free') continue;
-        if (a.state === 'emerging' || b.state === 'emerging') continue;
+        if (a.state === 'emerging' || b.state === 'emerging' || isFaded(a) || isFaded(b)) continue;
         const ra = KINDS[a.kind].radius;
         const rb = KINDS[b.kind].radius;
         const dx = b.x - a.x;

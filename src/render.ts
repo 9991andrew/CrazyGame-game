@@ -1,5 +1,6 @@
-import { GROUND_Y, HOUSE_H, HOUSE_W, KINDS, MAX_OFFSET, RADIUS, type MonsterKind } from './config';
-import type { GameEvent, House, Monster, Sim } from './sim';
+import { GROUND_Y, HOUSE_H, HOUSE_W, isBoss, KINDS, MAX_OFFSET, NAMES, RADIUS, type MonsterKind } from './config';
+import { STANDS } from './meta';
+import { isFaded, type GameEvent, type House, type Monster, type Sim } from './sim';
 import { WORLDS, type WorldId } from './worlds';
 
 const TAU = Math.PI * 2;
@@ -11,9 +12,15 @@ const FUR: Record<MonsterKind, [string, string]> = {
   bomb: ['#3a3348', '#1c1726'],
   brute: ['#58b957', '#2c7a35'],
   gold: ['#ffd23f', '#c98a00'],
+  slime: ['#7be0a0', '#2f9f68'],
+  blob: ['#7be0a0', '#2f9f68'],
+  ghost: ['#eef4ff', '#a9b8dc'],
+  king: ['#e8437f', '#8c1746'],
+  queen: ['#8a5cf0', '#46249a'],
 };
 /** How the loose flakes fall. Reef bubbles rise instead. */
-const FLOAT: Record<WorldId, number> = { village: 1, moon: 0.2, reef: -0.6, hollow: 0.5 };
+const FLOAT: Record<WorldId, number> = { village: 1, moon: 0.2, reef: -0.6, hollow: 0.5, candy: 0.8, ember: -0.35 };
+const SMOOTH = new Set<MonsterKind>(['bomb', 'slime', 'blob', 'ghost']);
 const WALLS = ['#e8553f', '#f3c13a', '#3fa7a0', '#f08fb0'];
 const ROOFS = ['#7d2331', '#8a4a1c', '#1f5a66', '#8c3263'];
 
@@ -26,6 +33,9 @@ interface Bolt { x: number; y: number; toX: number; toY: number; life: number }
 /** Draws the simulation. Everything here is cosmetic and never feeds back into it. */
 export class Renderer {
   scale = 1;
+  /** Wood, shaded edge and plate of the stand. */
+  stand: [string, string, string] = STANDS.cherry.colors;
+  private home = false;
   private worldId: WorldId = 'village';
   private look = WORLDS.village.look;
   private ctx: CanvasRenderingContext2D;
@@ -52,6 +62,13 @@ export class Renderer {
     this.resize();
   }
 
+  /** On the main menu the globe steps aside to leave room for the buttons. */
+  setHome(home: boolean): void {
+    if (home === this.home) return;
+    this.home = home;
+    this.resize();
+  }
+
   resize(): void {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     this.w = window.innerWidth;
@@ -63,6 +80,13 @@ export class Renderer {
     this.scale = Math.min(this.w / (RADIUS * 2 + 60), this.h / (RADIUS * 2 + 200));
     this.cx = this.w / 2;
     this.cy = this.h / 2 - 50 * this.scale;
+    if (this.home) {
+      if (this.w > this.h * 1.1) this.cx = this.w * 0.69;
+      else {
+        this.scale = Math.min(this.w / (RADIUS * 2 + 120), (this.h * 0.47) / (RADIUS * 2 + 90));
+        this.cy = (RADIUS + 22) * this.scale + this.h * 0.02;
+      }
+    }
     this.paintBackground(dpr);
   }
 
@@ -106,6 +130,14 @@ export class Renderer {
       case 'escaped':
         this.burst(e.x, e.y, 14, [this.look.ground, '#ffd23f'], 220);
         this.labels.push({ x: e.x, y: e.y - 20, life: 1, size: 24, text: 'Got away!', color: '#ffd23f' });
+        break;
+      case 'storm':
+        this.burst(0, -20, 90, ['#ffffff', '#bfe9ff'], 900);
+        this.flash = 0.7;
+        this.labels.push({ x: 0, y: -40, life: 1.3, size: 48, text: 'Snowstorm!', color: '#ffffff' });
+        break;
+      case 'boss':
+        this.labels.push({ x: 0, y: -30, life: 2, size: 44, text: `${NAMES[e.kind].name}!`, color: '#ff8fa3' });
         break;
       case 'waveStart':
         this.labels.push({ x: 0, y: -90, life: 1.6, size: 46, text: `Wave ${e.wave}`, color: '#ffffff' });
@@ -182,14 +214,14 @@ export class Renderer {
 
   private drawBase(sim: Sim): void {
     const c = this.ctx;
-    c.fillStyle = '#4b1a22';
+    c.fillStyle = this.stand[1];
     c.beginPath();
     c.moveTo(-190, 225);
     c.lineTo(190, 225);
     c.lineTo(226, 362);
     c.quadraticCurveTo(0, 388, -226, 362);
     c.fill();
-    c.fillStyle = '#6d2a2c';
+    c.fillStyle = this.stand[0];
     c.beginPath();
     c.moveTo(-190, 225);
     c.lineTo(190, 225);
@@ -202,7 +234,7 @@ export class Renderer {
     const jitter = s > 0.7 ? Math.sin(this.time * 70) * 2.5 : 0;
     c.save();
     c.translate(jitter, 0);
-    c.fillStyle = '#e9b64a';
+    c.fillStyle = this.stand[2];
     this.box(-120, 305, 240, 48, 10);
     c.fillStyle = '#4b1a22';
     this.box(-112, 331, 224, 13, 6);
@@ -251,6 +283,7 @@ export class Renderer {
 
     sim.houses.forEach((h, i) => this.drawHouse(h, i, h.hp / sim.houseMax));
     for (const m of sim.monsters) this.drawMonster(m);
+    for (const m of sim.monsters) if (isBoss(m.kind) && m.state !== 'emerging') this.drawBossBar(m);
 
     c.fillStyle = this.look.flake;
     for (const f of this.flakes) {
@@ -382,16 +415,43 @@ export class Renderer {
     }
   }
 
+  /** Draws one monster alone, for the monster book. Unmet ones are only a shadow. */
+  portrait(canvas: HTMLCanvasElement, kind: MonsterKind, met: boolean): void {
+    const c = canvas.getContext('2d')!;
+    const r = KINDS[kind].radius;
+    const wide = kind === 'bat' || kind === 'queen' ? 0.17 : 0.3;
+    const main = this.ctx;
+    this.ctx = c;
+    c.save();
+    c.translate(canvas.width / 2, canvas.height * 0.56);
+    const k = (canvas.width * wide) / r;
+    c.scale(k, k);
+    this.drawMonster({
+      id: 0, kind, x: 0, y: 0, vx: 0, vy: 0, hp: 1, maxHp: 1, state: 'active', timer: 0, biteIn: 1, biting: false,
+      facing: 1, spin: 0, hurtAgo: 9, age: 0, callIn: 9, leavesIn: 9,
+    });
+    c.restore();
+    if (!met) {
+      c.globalCompositeOperation = 'source-in';
+      c.fillStyle = '#c9ab9c';
+      c.fillRect(0, 0, canvas.width, canvas.height);
+      c.globalCompositeOperation = 'source-over';
+    }
+    this.ctx = main;
+  }
+
   private drawMonster(m: Monster): void {
     const c = this.ctx;
     const r = KINDS[m.kind].radius;
     const [fur, dark] = FUR[m.kind];
     const free = m.state === 'free';
     c.save();
+    if (m.kind === 'slime' || m.kind === 'blob') c.globalAlpha = 0.88;
+    if (m.kind === 'ghost') c.globalAlpha = isFaded(m) ? 0.28 : 0.92;
     c.translate(m.x, m.y);
     if (m.state === 'emerging') {
       const up = 1 - m.timer / 0.8;
-      if (m.kind === 'bat') c.scale(up, up);
+      if (m.kind === 'bat' || m.kind === 'ghost' || isBoss(m.kind)) c.scale(up, up);
       else {
         c.beginPath();
         c.rect(-60, -100, 120, 100 + r);
@@ -414,7 +474,10 @@ export class Renderer {
       c.scale(1 + step * 0.05, 1 - step * 0.05);
     }
 
-    if (m.kind === 'bat') {
+    if (m.kind === 'bat' || m.kind === 'queen') {
+      const big = r / KINDS.bat.radius;
+      c.save();
+      c.scale(big, big);
       const flap = free ? 0.4 : Math.sin(this.time * 17 + m.id);
       c.fillStyle = dark;
       for (const s of [-1, 1]) {
@@ -425,7 +488,8 @@ export class Renderer {
         c.quadraticCurveTo(s * 14, 1, s * 7, 7);
         c.fill();
       }
-    } else if (!free) {
+      c.restore();
+    } else if (!free && m.kind !== 'ghost' && m.kind !== 'slime' && m.kind !== 'blob') {
       c.fillStyle = dark;
       for (const s of [-1, 1]) {
         c.beginPath();
@@ -437,8 +501,11 @@ export class Renderer {
     // Shaggy outline, except for the smooth bomb.
     c.fillStyle = m.hurtAgo < 0.09 ? '#ffffff' : fur;
     c.beginPath();
-    const spikes = m.kind === 'bomb' ? 0 : m.kind === 'brute' ? 15 : 11;
-    if (spikes) {
+    const spikes = SMOOTH.has(m.kind) ? 0 : r > 25 ? 15 : 11;
+    if (m.kind === 'ghost') {
+      c.arc(0, -r * 0.1, r, Math.PI, 0);
+      for (let i = 0; i <= 6; i++) c.lineTo(r - (i * r) / 3, r * (i % 2 ? 0.75 : 1.15) + Math.sin(this.time * 6 + i) * 1.5);
+    } else if (spikes) {
       for (let i = 0; i <= spikes * 2; i++) {
         const a = (i / (spikes * 2)) * TAU;
         const d = i % 2 ? r * 0.86 : r * 1.1;
@@ -467,6 +534,19 @@ export class Renderer {
         const a = this.time * 3 + (i * TAU) / 3;
         this.star(Math.cos(a) * r * 1.6, Math.sin(a) * r * 1.6, 5 + Math.sin(this.time * 9 + i) * 2);
       }
+    }
+    if (isBoss(m.kind)) {
+      c.fillStyle = '#ffd23f';
+      c.beginPath();
+      c.moveTo(-r * 0.5, -r * 0.8);
+      for (const [px, py] of [[-0.6, -1.4], [-0.25, -1.1], [0, -1.5], [0.25, -1.1], [0.6, -1.4], [0.5, -0.8]] as const) c.lineTo(px * r, py * r);
+      c.fill();
+    }
+    if (m.kind === 'slime' || m.kind === 'blob') {
+      c.fillStyle = 'rgba(255,255,255,.55)';
+      c.beginPath();
+      c.ellipse(-r * 0.4, -r * 0.6, r * 0.22, r * 0.13, -0.6, 0, TAU);
+      c.fill();
     }
     if (m.kind === 'brute') {
       c.fillStyle = '#fff1d6';
@@ -511,6 +591,16 @@ export class Renderer {
     else c.ellipse(m.facing * r * 0.12, r * 0.5, r * 0.34, 2 + chomp * r * 0.26, 0, 0, TAU);
     c.fill();
     c.restore();
+  }
+
+  private drawBossBar(m: Monster): void {
+    const c = this.ctx;
+    const y = Math.max(-265, m.y - KINDS[m.kind].radius * 1.75);
+    const x = Math.max(-190, Math.min(190, m.x));
+    c.fillStyle = '#2a0c1c';
+    this.box(x - 46, y, 92, 12, 6);
+    c.fillStyle = '#ff4b6e';
+    this.box(x - 43, y + 3, Math.max(6, 86 * (m.hp / m.maxHp)), 6, 3);
   }
 
   private drawLabels(): void {
@@ -617,6 +707,28 @@ export class Renderer {
       c.beginPath();
       c.arc(x, GROUND_Y - 53 * s, 6 * s, 0, TAU);
       c.fill();
+    } else if (this.worldId === 'candy') {
+      // Lollipops.
+      c.lineWidth = 5 * s;
+      this.line(x, GROUND_Y, x, GROUND_Y - 45 * s);
+      c.fillStyle = Math.round(x) % 2 ? '#e8437f' : '#8a5cf0';
+      c.beginPath();
+      c.arc(x, GROUND_Y - 55 * s, 19 * s, 0, TAU);
+      c.fill();
+      c.lineWidth = 4 * s;
+      c.beginPath();
+      c.arc(x, GROUND_Y - 55 * s, 10 * s, 0, Math.PI * 1.5);
+      c.stroke();
+    } else if (this.worldId === 'ember') {
+      // Jagged rocks with glowing tips.
+      c.fillStyle = this.look.decor;
+      this.spike(x, 24 * s, 66 * s);
+      c.fillStyle = '#ff7a2f';
+      c.beginPath();
+      c.moveTo(x, GROUND_Y - 66 * s);
+      c.lineTo(x + 6 * s, GROUND_Y - 49 * s);
+      c.lineTo(x - 6 * s, GROUND_Y - 49 * s);
+      c.fill();
     } else {
       // Coral fingers sway. Dead branches do not.
       const reef = this.worldId === 'reef';
@@ -628,6 +740,15 @@ export class Renderer {
         this.line(x + sway * 0.3, GROUND_Y - from * s, x + dx * s + sway, GROUND_Y - to * s);
       }
     }
+  }
+
+  private spike(x: number, half: number, height: number): void {
+    const c = this.ctx;
+    c.beginPath();
+    c.moveTo(x - half, GROUND_Y);
+    c.lineTo(x, GROUND_Y - height);
+    c.lineTo(x + half, GROUND_Y);
+    c.fill();
   }
 
   private line(x1: number, y1: number, x2: number, y2: number): void {

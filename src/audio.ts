@@ -1,8 +1,19 @@
 import type { GameEvent } from './sim';
 
+/** Chords as MIDI notes, one bar each. */
+const CALM = [[60, 64, 67, 72], [57, 60, 64, 69], [53, 57, 60, 65], [55, 59, 62, 67]];
+const TENSE = [[57, 60, 64, 69], [56, 59, 62, 68], [53, 57, 60, 65], [52, 56, 59, 64]];
+const hz = (note: number) => 440 * Math.pow(2, (note - 69) / 12);
+
 /** All sound is synthesised, so there is nothing to download. */
 export class Sound {
   muted = false;
+  /** Quicker and darker while a boss is around. */
+  tense = false;
+  musicOn = true;
+  private music?: GainNode;
+  private nextNote = 0;
+  private beat = 0;
   private ctx?: AudioContext;
   private out?: GainNode;
   private noise?: AudioBuffer;
@@ -16,6 +27,10 @@ export class Sound {
         this.out = this.ctx.createGain();
         this.out.gain.value = this.muted ? 0 : 0.5;
         this.out.connect(this.ctx.destination);
+        this.music = this.ctx.createGain();
+        this.music.gain.value = this.musicOn ? 1 : 0;
+        this.music.connect(this.out);
+        setInterval(() => this.schedule(), 90);
         this.noise = this.ctx.createBuffer(1, this.ctx.sampleRate / 2, this.ctx.sampleRate);
         const data = this.noise.getChannelData(0);
         for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
@@ -29,6 +44,41 @@ export class Sound {
   setMuted(muted: boolean): void {
     this.muted = muted;
     if (this.out) this.out.gain.value = muted ? 0 : 0.5;
+  }
+
+  setMusic(on: boolean): void {
+    this.musicOn = on;
+    if (this.music) this.music.gain.value = on ? 1 : 0;
+  }
+
+  /** Stops all sound while the tab is hidden. */
+  sleep(hidden: boolean): void {
+    if (!this.ctx) return;
+    void (hidden ? this.ctx.suspend() : this.ctx.resume()).catch(() => {});
+  }
+
+  /** A small music box, written a few notes ahead of time. */
+  private schedule(): void {
+    if (!this.ctx || this.ctx.state !== 'running' || !this.musicOn) return;
+    const now = this.ctx.currentTime;
+    if (this.nextNote < now) this.nextNote = now + 0.05;
+    while (this.nextNote < now + 0.25) {
+      const step = this.tense ? 0.17 : 0.25;
+      const chords = this.tense ? TENSE : CALM;
+      const chord = chords[Math.floor(this.beat / 8) % chords.length]!;
+      const spot = this.beat % 8;
+      const delay = this.nextNote - now;
+      if (spot === 0) this.tone(hz(chord[0]! - 24), hz(chord[0]! - 24), step * 6, 0.12, 'triangle', delay, this.music);
+      const pattern = Math.floor(this.beat / 32) % 2 ? [0, 2, 3, 1, 2, 3, 1, 2] : [0, 1, 2, 3, 2, 1, 2, -1];
+      const pick = pattern[spot]!;
+      if (pick >= 0) {
+        const note = hz(chord[pick]! + 12);
+        this.tone(note, note, 0.55, 0.055, 'sine', delay, this.music);
+        this.tone(note * 3, note * 3, 0.12, 0.012, 'sine', delay, this.music);
+      }
+      this.beat += 1;
+      this.nextNote += step;
+    }
   }
 
   play(e: GameEvent): void {
@@ -77,6 +127,13 @@ export class Sound {
       case 'escaped':
         this.tone(700, 260, 0.3, 0.16, 'triangle');
         break;
+      case 'storm':
+        this.hiss(0.9, 1800, 0.7);
+        this.tone(180, 900, 0.6, 0.25, 'sine');
+        break;
+      case 'boss':
+        [98, 92, 87].forEach((f, i) => this.tone(f, f, 0.4, 0.4, 'sawtooth', i * 0.2));
+        break;
       case 'waveStart':
         this.tone(330, 494, 0.22, 0.14, 'triangle');
         break;
@@ -89,21 +146,21 @@ export class Sound {
     [784, 988, 1319].forEach((f, i) => this.tone(f, f, 0.25, 0.2, 'triangle', i * 0.07));
   }
 
-  private envelope(at: number, length: number, volume: number): GainNode {
+  private envelope(at: number, length: number, volume: number, bus = this.out!): GainNode {
     const gain = this.ctx!.createGain();
     gain.gain.setValueAtTime(Math.max(0.001, volume), at);
     gain.gain.exponentialRampToValueAtTime(0.001, at + length);
-    gain.connect(this.out!);
+    gain.connect(bus);
     return gain;
   }
 
-  private tone(from: number, to: number, length: number, volume: number, wave: OscillatorType, delay = 0): void {
+  private tone(from: number, to: number, length: number, volume: number, wave: OscillatorType, delay = 0, bus?: GainNode): void {
     const at = this.ctx!.currentTime + delay;
     const osc = this.ctx!.createOscillator();
     osc.type = wave;
     osc.frequency.setValueAtTime(from, at);
     osc.frequency.exponentialRampToValueAtTime(to, at + length);
-    osc.connect(this.envelope(at, length, volume));
+    osc.connect(this.envelope(at, length, volume, bus));
     osc.start(at);
     osc.stop(at + length);
   }

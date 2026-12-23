@@ -28,6 +28,26 @@
         </button>
       </div>
     </div>
+    <button id="storm" type="button" disabled>
+      <span id="storm-fill"></span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h11a3 3 0 1 0-3-3M3 12h16a3 3 0 1 1-3 3M3 16h7a3 3 0 1 1-3 3" /></svg>
+      <b>Storm</b>
+    </button>
+    <div id="home">
+      <div id="home-menu">
+        <h1 id="logo"><span>Shakedown</span> <span>Village</span></h1>
+        <button id="play" class="big" type="button">Play</button>
+        <div id="home-world"></div>
+        <button id="home-daily" type="button"></button>
+        <div id="doors">
+          <button type="button" data-open="globes">Globes</button>
+          <button type="button" data-open="perks">Upgrades</button>
+          <button type="button" data-open="goals">Goals</button>
+          <button type="button" data-open="book">Monsters</button>
+        </div>
+        <button id="help-open" type="button">How to play and settings</button>
+      </div>
+    </div>
     <div id="hint">Drag in big, sharp swings to shake it</div>
     <div id="choose" class="panel" hidden>
       <h1 id="choose-title"></h1>
@@ -44,6 +64,7 @@
         <p id="final-stats"></p>
         <div id="earned"></div>
         <button id="again" class="big" type="button"></button>
+        <button id="to-home" type="button">Main menu</button>
         <p id="next"></p>
       </div>
       <div id="shop">
@@ -52,10 +73,30 @@
             <button type="button" role="tab" data-tab="goals">Goals</button>
             <button type="button" role="tab" data-tab="perks">Upgrades</button>
             <button type="button" role="tab" data-tab="globes">Globes</button>
+            <button type="button" role="tab" data-tab="book">Monsters</button>
           </div>
           <div id="flakes" aria-label="Snowflakes"></div>
         </div>
         <div id="list"></div>
+      </div>
+    </div>
+    <div id="help" class="panel" hidden>
+      <div id="help-body">
+        <h1>How to play</h1>
+        <ul>
+          <li>Drag anywhere, or use the arrow keys, to shake the globe.</li>
+          <li>Big, sharp swings slam monsters into the glass. Quick jitters do very little.</li>
+          <li>Shaking also strains the village. If the bar on the stand fills, the ground quakes.</li>
+          <li>Squash several monsters quickly for a combo.</li>
+          <li>Squashing monsters charges a snowstorm. Press Space or the Storm button to let it loose.</li>
+          <li>A boss arrives every fifth wave.</li>
+        </ul>
+        <div id="settings">
+          <button id="set-sound" type="button" role="switch">Sound</button>
+          <button id="set-music" type="button" role="switch">Music</button>
+          <button id="set-reset" type="button">Erase progress</button>
+        </div>
+        <button id="help-close" class="big" type="button">Done</button>
       </div>
     </div>
     <script type="module" src="./src/main.ts"></script>
