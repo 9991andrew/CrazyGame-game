@@ -62,6 +62,8 @@ export type Phase = 'playing' | 'choosing' | 'over';
 export interface RunOptions {
   world?: WorldId;
   perks?: Partial<Record<PerkId, number>>;
+  /** Snowstorm charge to begin with. */
+  charge?: number;
   /** First ever run: the village cannot be hurt until the player squashes something. */
   lesson?: boolean;
   /** Day number, for the daily globe. */
@@ -120,6 +122,7 @@ export class Sim {
     this.perks = options.perks ?? {};
     this.daily = options.daily;
     this.lesson = options.lesson ?? false;
+    this.charge = options.charge ?? 0;
     this.rerolls = this.perk('reroll');
     this.houseMax = HOUSE_HP * (1 + this.perk('bricks') * 0.1);
     this.houses = HOUSE_X.map((x) => ({ x, hp: this.houseMax, hurtAgo: 9, safeFor: 0 }));

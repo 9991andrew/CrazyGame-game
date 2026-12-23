@@ -1,19 +1,59 @@
 import { KINDS, type MonsterKind } from './config';
+import type { IconId } from './icons';
 import { WORLDS, WORLD_IDS, type WorldId } from './worlds';
 
 /** Everything that outlives a run. Pure data and functions, so storage can change later. */
 
 export type PerkId = 'bricks' | 'hands' | 'calm' | 'luck' | 'reroll' | 'gift';
 
-export const PERKS: Record<PerkId, { name: string; text: string; costs: number[] }> = {
-  bricks: { name: 'Better bricks', text: 'Houses are 10% tougher.', costs: [25, 60, 120, 220, 350] },
-  hands: { name: 'Strong hands', text: 'Slams hurt 6% more.', costs: [30, 70, 140, 250, 400] },
-  calm: { name: 'Steady grip', text: 'Shaking strains the village 6% less.', costs: [30, 70, 140, 250, 400] },
-  luck: { name: 'Golden bait', text: 'Golden monsters visit more often.', costs: [50, 150, 300] },
-  reroll: { name: 'Second look', text: 'Swap the three power-ups once more per run.', costs: [60, 180, 360] },
-  gift: { name: 'Head start', text: 'Begin each run with a random power-up.', costs: [250] },
+export interface Perk {
+  name: string;
+  icon: IconId;
+  /** What a level gives, in words. */
+  effect: (level: number) => string;
+  costs: number[];
+}
+
+export const PERKS: Record<PerkId, Perk> = {
+  bricks: { name: 'Better bricks', icon: 'house', effect: (n) => `+${n * 10}% house health`, costs: [25, 60, 120, 220, 350] },
+  hands: { name: 'Strong hands', icon: 'fist', effect: (n) => `+${n * 6}% slam power`, costs: [30, 70, 140, 250, 400] },
+  calm: { name: 'Steady grip', icon: 'balance', effect: (n) => `${n * 6}% less strain`, costs: [30, 70, 140, 250, 400] },
+  luck: { name: 'Golden bait', icon: 'coin', effect: (n) => `+${n * 50}% golden visits`, costs: [50, 150, 300] },
+  reroll: { name: 'Second look', icon: 'swap', effect: (n) => `${n} power-up ${n === 1 ? 'swap' : 'swaps'} a run`, costs: [60, 180, 360] },
+  gift: { name: 'Head start', icon: 'gift', effect: () => 'Start with a power-up', costs: [250] },
 };
 export const PERK_IDS = Object.keys(PERKS) as PerkId[];
+
+/** Flurry the snowman, the player's character. Each step up brings a title and something to wear. */
+export const RANKS = [
+  { level: 1, title: 'Snow Rookie', wear: '' },
+  { level: 2, title: 'Globe Guard', wear: 'a red scarf' },
+  { level: 4, title: 'Monster Masher', wear: 'a woolly hat' },
+  { level: 7, title: 'Storm Caller', wear: 'a storm broom' },
+  { level: 10, title: 'Village Hero', wear: 'a top hat' },
+  { level: 15, title: 'Snow Captain', wear: 'a hero cape' },
+  { level: 20, title: 'Globe Legend', wear: 'a golden crown' },
+];
+export const rankAt = (level: number) => RANKS.filter((r) => r.level <= level).at(-1)!;
+
+/** Experience needed to go from this level to the next. */
+export const xpNeeded = (level: number): number => 20 + 20 * level;
+
+export function levelOf(xp: number): { level: number; into: number; need: number } {
+  let level = 1;
+  let into = xp;
+  while (into >= xpNeeded(level)) {
+    into -= xpNeeded(level);
+    level += 1;
+  }
+  return { level, into, need: xpNeeded(level) };
+}
+
+/** Every level also starts runs with a bit more of the snowstorm ready. */
+export const startCharge = (level: number): number => Math.min(0.45, (level - 1) * 0.03);
+export const levelPay = (level: number): number => Math.min(120, 15 + 5 * level);
+export const runXp = (r: RunResult): number =>
+  r.kills * 2 + (r.wave - 1) * 6 + ((r.byKind.king ?? 0) + (r.byKind.queen ?? 0)) * 25;
 
 /** Looks only. The three colours are the wood, its shaded edge and the plate. */
 export type StandId = 'cherry' | 'pine' | 'mint' | 'royal' | 'gold';
@@ -35,6 +75,8 @@ export const starsAt = (kind: MonsterKind): number[] =>
   kind === 'gold' || kind === 'king' || kind === 'queen' ? RARE_STARS : BOOK_STARS;
 export const starsFor = (kind: MonsterKind, count: number): number => starsAt(kind).filter((n) => count >= n).length;
 
+export const WORLD_COSTS = WORLD_IDS.map((id) => [id, WORLDS[id].cost] as const);
+
 /** What a finished run reports. */
 export interface RunResult {
   world: WorldId;
@@ -52,6 +94,8 @@ export interface RunResult {
 }
 
 interface GoalKind {
+  name: string;
+  icon: IconId;
   text: (n: number) => string;
   target: (level: number) => number;
   /** Totals add up over runs. The rest must be done in a single run. */
@@ -60,17 +104,17 @@ interface GoalKind {
 }
 
 const GOALS = {
-  squash: { text: (n) => `Squash ${n} monsters in one run`, target: (l) => 10 + 15 * l, value: (r) => r.kills },
-  combo: { text: (n) => `Land a ×${n} combo`, target: (l) => 3 + l, value: (r) => r.bestCombo },
-  wave: { text: (n) => `Reach wave ${n}`, target: (l) => 4 + 2 * l, value: (r) => r.wave },
-  flawless: { text: (n) => `Clear wave ${n} with every house standing`, target: (l) => 3 + 2 * l, value: (r) => r.flawless },
-  total: { text: (n) => `Squash ${n} monsters in total`, target: (l) => 60 * (l + 1), total: true, value: (r) => r.kills },
-  gold: { text: (n) => (n === 1 ? 'Squash a golden monster' : `Squash ${n} golden monsters`), target: (l) => 1 + l, total: true, value: (r) => r.byKind.gold ?? 0 },
-  calm: { text: (n) => `Reach wave ${n} without a quake`, target: (l) => 5 + 2 * l, value: (r) => r.calmWave },
-  bats: { text: (n) => `Swat ${n} bats`, target: (l) => 15 * (l + 1), total: true, value: (r) => r.byKind.bat ?? 0 },
-  bombs: { text: (n) => `Set off ${n} bombs`, target: (l) => 6 * (l + 1), total: true, value: (r) => r.byKind.bomb ?? 0 },
-  bosses: { text: (n) => (n === 1 ? 'Beat a boss' : `Beat ${n} bosses`), target: (l) => 1 + 2 * l, total: true, value: (r) => (r.byKind.king ?? 0) + (r.byKind.queen ?? 0) },
-  brutes: { text: (n) => `Squash ${n} brutes`, target: (l) => 3 * (l + 1), total: true, value: (r) => r.byKind.brute ?? 0 },
+  squash: { name: 'Monster Mash', icon: 'fist', text: (n) => `Squash ${n} monsters in one run`, target: (l) => 10 + 15 * l, value: (r) => r.kills },
+  combo: { name: 'Chain Reaction', icon: 'link', text: (n) => `Pull off a ×${n} combo`, target: (l) => 3 + l, value: (r) => r.bestCombo },
+  wave: { name: 'Hold the Line', icon: 'flag', text: (n) => `Survive to wave ${n}`, target: (l) => 4 + 2 * l, value: (r) => r.wave },
+  flawless: { name: 'Everyone Home Safe', icon: 'heart', text: (n) => `Clear wave ${n} without losing a house`, target: (l) => 3 + 2 * l, value: (r) => r.flawless },
+  total: { name: 'Pest Control', icon: 'target', text: (n) => `Squash ${n} monsters`, target: (l) => 60 * (l + 1), total: true, value: (r) => r.kills },
+  gold: { name: 'Gold Rush', icon: 'coin', text: (n) => (n === 1 ? 'Catch a Goldie before it digs away' : `Catch ${n} Goldies`), target: (l) => 1 + l, total: true, value: (r) => r.byKind.gold ?? 0 },
+  calm: { name: 'Steady Hands', icon: 'balance', text: (n) => `Reach wave ${n} without a quake`, target: (l) => 5 + 2 * l, value: (r) => r.calmWave },
+  bats: { name: 'Bat Out of Here', icon: 'bat', text: (n) => `Swat ${n} bats`, target: (l) => 15 * (l + 1), total: true, value: (r) => r.byKind.bat ?? 0 },
+  bombs: { name: 'Short Fuse', icon: 'bomb', text: (n) => `Blow up ${n} Fuseheads`, target: (l) => 6 * (l + 1), total: true, value: (r) => r.byKind.bomb ?? 0 },
+  bosses: { name: 'Crown Collector', icon: 'crown', text: (n) => (n === 1 ? 'Knock out a boss' : `Knock out ${n} bosses`), target: (l) => 1 + 2 * l, total: true, value: (r) => (r.byKind.king ?? 0) + (r.byKind.queen ?? 0) },
+  brutes: { name: 'Heavy Lifting', icon: 'weight', text: (n) => `Squash ${n} Brutes`, target: (l) => 3 * (l + 1), total: true, value: (r) => r.byKind.brute ?? 0 },
 } satisfies Record<string, GoalKind>;
 export type GoalId = keyof typeof GOALS;
 const GOAL_IDS = Object.keys(GOALS) as GoalId[];
@@ -79,6 +123,8 @@ const goalKind = (id: GoalId): GoalKind => GOALS[id];
 export interface Profile {
   version: 1;
   flakes: number;
+  /** All experience ever earned. The level follows from it. */
+  xp: number;
   runs: number;
   world: WorldId;
   owned: WorldId[];
@@ -95,7 +141,7 @@ export interface Profile {
 
 export function newProfile(): Profile {
   return {
-    version: 1, flakes: 0, runs: 0, world: 'village', owned: ['village'], best: {}, perks: {},
+    version: 1, flakes: 0, xp: 0, runs: 0, world: 'village', owned: ['village'], best: {}, perks: {},
     stand: 'cherry', stands: ['cherry'], book: {},
     goals: GOAL_IDS.map((id) => ({ id, level: 0, progress: 0 })),
     daily: { day: 0, best: 0, paid: false, streak: 0 },
@@ -124,6 +170,8 @@ export function loadProfile(text: string | null): Profile {
   if (Array.isArray(raw.stands)) p.stands = STAND_IDS.filter((id) => id === 'cherry' || raw.stands!.includes(id));
   if (raw.stand && p.stands.includes(raw.stand)) p.stand = raw.stand;
   for (const id of BOOK) if (whole(raw.book?.[id])) p.book[id] = whole(raw.book?.[id]);
+  // Saves from before levels existed get credit for the monsters already in the book.
+  p.xp = raw.xp === undefined ? BOOK.reduce((sum, id) => sum + 2 * (p.book[id] ?? 0), 0) : whole(raw.xp, 1e7);
   if (Array.isArray(raw.goals)) {
     const seen = new Set<GoalId>();
     const kept: Profile['goals'] = [];
@@ -139,7 +187,7 @@ export function loadProfile(text: string | null): Profile {
   return p;
 }
 
-export interface GoalView { text: string; now: number; target: number; reward: number; done: boolean }
+export interface GoalView { name: string; icon: IconId; text: string; now: number; target: number; reward: number; done: boolean }
 
 /** The three active goals, counting a run that is still going or has just ended. */
 export function activeGoals(p: Profile, run?: RunResult): GoalView[] {
@@ -148,7 +196,8 @@ export function activeGoals(p: Profile, run?: RunResult): GoalView[] {
     const target = kind.target(g.level);
     const value = run ? kind.value(run) : 0;
     const now = Math.min(target, kind.total ? g.progress + value : value);
-    return { text: kind.text(target), now, target, reward: Math.min(100, 20 + 10 * g.level), done: now >= target };
+    const name = g.level > 0 ? `${kind.name} ${g.level + 1}` : kind.name;
+    return { name, icon: kind.icon, text: kind.text(target), now, target, reward: Math.min(100, 20 + 10 * g.level), done: now >= target };
   });
 }
 
@@ -176,6 +225,11 @@ export interface Payout {
   daily: number;
   /** Paid for new stars in the monster book. */
   stars: number;
+  /** Experience from this run, and the totals either side of it. */
+  xp: number;
+  xpBefore: number;
+  /** Paid for new levels. */
+  levels: number;
   total: number;
   record: boolean;
 }
@@ -220,10 +274,16 @@ export function finishRun(p: Profile, r: RunResult): Payout {
     for (let s = starsFor(kind, had); s < starsFor(kind, now); s++) stars += STAR_PAY[s]!;
   }
 
-  const total = run + daily + stars + goals.reduce((sum, g) => sum + (g.done ? g.reward : 0), 0);
+  const xp = runXp(r);
+  const xpBefore = p.xp;
+  p.xp += xp;
+  let levels = 0;
+  for (let l = levelOf(xpBefore).level + 1; l <= levelOf(p.xp).level; l++) levels += levelPay(l);
+
+  const total = run + daily + stars + levels + goals.reduce((sum, g) => sum + (g.done ? g.reward : 0), 0);
   p.flakes += total;
   p.runs += 1;
-  return { run, goals, daily, stars, total, record };
+  return { run, goals, daily, stars, xp, xpBefore, levels, total, record };
 }
 
 export function perkCost(p: Profile, id: PerkId): number | undefined {

@@ -6,7 +6,8 @@ globe and slam them into the glass, without shaking so hard that the village bre
 ## Why players come back
 
 - Every run earns snowflakes for permanent upgrades and five more globes, each with its own rules
-- Three goals are always open, and each one returns harder once finished
+- Flurry the snowman levels up with every run, earning titles, outfits and a storm head start
+- Three quests are always open, and each one returns harder once finished
 - A daily globe, the same for everyone, pays more on a longer streak
 - A boss every fifth wave, ten kinds of monster plus a golden one, and a book that rewards collecting them
 - Snowflakes also buy new stands for the globe
@@ -33,7 +34,7 @@ Node.js is only used for these tools. Players download plain static files.
 
 - `src/sim.ts`: the whole game with no drawing or sound, in fixed 120 Hz steps from a seed
 - `src/config.ts`, `src/upgrades.ts`: numbers to tune
-- `src/meta.ts`, `src/worlds.ts`: snowflakes, goals, the daily globe, saves and the globes
+- `src/meta.ts`, `src/worlds.ts`: snowflakes, quests, character levels, the daily globe, saves and the globes
 - `src/hub.ts`: the screen between runs
 - `src/autopilot.ts`: plays the globe behind the main menu
 - `src/render.ts`, `src/audio.ts`: canvas drawing and synthesised sound

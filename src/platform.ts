@@ -35,6 +35,12 @@ interface CrazySdk {
     getItem(key: string): string | null;
     setItem(key: string, value: string): void;
   };
+  user: {
+    isUserAccountAvailable: boolean;
+    getUser(): Promise<{ username: string } | null>;
+    showAuthPrompt(): Promise<{ username: string } | null>;
+    addAuthListener(listener: (user: { username: string } | null) => void): void;
+  };
   ad: {
     requestAd(type: 'midgame' | 'rewarded', callbacks: AdCallbacks): void;
     hasAdblock(): Promise<boolean>;
@@ -50,6 +56,10 @@ declare global {
 let sdk: CrazySdk | undefined;
 let playing = false;
 let adblock = false;
+let username: string | undefined;
+let accounts = false;
+
+const pauseFor = (ms: number) => new Promise<null>((resolve) => setTimeout(() => resolve(null), ms));
 
 /** Runs an SDK call, ignoring any failure: none of them may stop the game. */
 function attempt(call: (s: CrazySdk) => void): void {
@@ -61,7 +71,16 @@ function attempt(call: (s: CrazySdk) => void): void {
   }
 }
 
-export async function initPlatform(onMute: (muted: boolean) => void): Promise<void> {
+/** Where progress is kept right now. Only `account` follows the player to other devices. */
+export const savedIn = (): 'account' | 'guest' | 'browser' => (username ? 'account' : accounts ? 'guest' : 'browser');
+export const playerName = (): string | undefined => username;
+
+/** Opens the CrazyGames log-in window. The sign-in itself arrives through onSignIn. */
+export function signIn(): void {
+  attempt((s) => void s.user.showAuthPrompt().catch(() => {}));
+}
+
+export async function initPlatform(onMute: (muted: boolean) => void, onSignIn: () => void): Promise<void> {
   const found = window.CrazyGames?.SDK;
   if (!found) return;
   try {
@@ -78,6 +97,18 @@ export async function initPlatform(onMute: (muted: boolean) => void): Promise<vo
     onMute(s.game.settings?.muteAudio === true);
     s.game.addSettingsChangeListener((settings) => onMute(settings.muteAudio === true));
   });
+  try {
+    accounts = found.user.isUserAccountAvailable;
+    if (accounts) {
+      username = (await Promise.race([found.user.getUser(), pauseFor(INIT_LIMIT)]))?.username;
+      found.user.addAuthListener((user) => {
+        username = user?.username;
+        onSignIn();
+      });
+    }
+  } catch (error) {
+    console.warn('CrazyGames account not available', error);
+  }
   if (ADS_ON) sdk.ad.hasAdblock().then((found) => (adblock = found)).catch(() => {});
 }
 

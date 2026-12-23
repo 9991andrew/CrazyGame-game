@@ -1,4 +1,5 @@
 import { GROUND_Y, HOUSE_H, HOUSE_W, isBoss, KINDS, MAX_OFFSET, NAMES, RADIUS, type MonsterKind } from './config';
+import { drawKeeper } from './keeper';
 import { STANDS } from './meta';
 import { isFaded, type GameEvent, type House, type Monster, type Sim } from './sim';
 import { WORLDS, type WorldId } from './worlds';
@@ -35,6 +36,8 @@ export class Renderer {
   scale = 1;
   /** Wood, shaded edge and plate of the stand. */
   stand: [string, string, string] = STANDS.cherry.colors;
+  /** The player's level, which decides what Flurry wears. */
+  level = 1;
   private home = false;
   private worldId: WorldId = 'village';
   private look = WORLDS.village.look;
@@ -251,6 +254,7 @@ export class Renderer {
 
   private drawInside(sim: Sim): void {
     const c = this.ctx;
+    const g = sim.globe;
     c.save();
     c.beginPath();
     c.arc(0, 0, RADIUS, 0, TAU);
@@ -281,6 +285,14 @@ export class Renderer {
     c.ellipse(0, 330, 330, 130, 0, 0, TAU);
     c.fill();
 
+    const health = sim.houses.reduce((sum, h) => sum + h.hp, 0) / (sim.houseMax * sim.houses.length);
+    const hop = Math.min(9, Math.hypot(g.vx, g.vy) / 60);
+    c.save();
+    c.translate(0, GROUND_Y - hop);
+    c.rotate(g.vx * 0.0004);
+    c.scale(0.44, 0.44);
+    drawKeeper(c, this.level, this.time, health < 0.45);
+    c.restore();
     sim.houses.forEach((h, i) => this.drawHouse(h, i, h.hp / sim.houseMax));
     for (const m of sim.monsters) this.drawMonster(m);
     for (const m of sim.monsters) if (isBoss(m.kind) && m.state !== 'emerging') this.drawBossBar(m);

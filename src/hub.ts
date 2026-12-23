@@ -1,8 +1,10 @@
 import { NAMES, type MonsterKind } from './config';
+import { iconSvg, type IconId } from './icons';
+import { drawKeeper } from './keeper';
 import {
-  activeGoals, BOOK, buyPerk, buyWorld, DAILY_WAVE, dailyGlobe, dailyReward, PERK_IDS, perkCost, PERKS,
+  activeGoals, BOOK, buyPerk, buyWorld, DAILY_WAVE, dailyGlobe, dailyReward, levelOf, PERK_IDS, perkCost, PERKS, rankAt, RANKS,
   STAND_IDS, STANDS, STAR_PAY, starsAt, starsFor, streakToday, useStand,
-  type GoalView, type Payout, type Profile, type RunResult,
+  type GoalView, type Payout, type PerkId, type Profile, type RunResult,
 } from './meta';
 import { WORLD_IDS, WORLDS, type WorldId } from './worlds';
 
@@ -20,7 +22,13 @@ function el(tag: string, className = '', ...children: Child[]): HTMLElement {
   return node;
 }
 
-function flakes(n: number, sign = ''): DocumentFragment {
+export function icon(id: IconId): HTMLElement {
+  const out = el('span', 'icon');
+  out.innerHTML = iconSvg(id);
+  return out;
+}
+
+export function flakes(n: number, sign = ''): DocumentFragment {
   const out = document.createDocumentFragment();
   const icon = el('span', 'flake');
   icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M3.500 7l17 10M20.500 7l-17 10" stroke-width="3"/></svg>';
@@ -28,7 +36,35 @@ function flakes(n: number, sign = ''): DocumentFragment {
   return out;
 }
 
+/** Flurry's card: portrait, title, level and progress to the next one. */
+export function drawCard(card: HTMLElement, xp: number, name: string): void {
+  const { level, into, need } = levelOf(xp);
+  if (!card.firstChild) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 132;
+    canvas.height = 156;
+    card.append(canvas, el('div', '',
+      el('div', 'name', el('b', 'who'), el('span', 'lv')),
+      el('small', 'rank'),
+      el('div', 'meter', el('i'), el('span'))));
+  }
+  card.querySelector('.who')!.textContent = name;
+  card.querySelector('.lv')!.textContent = `Level ${level}`;
+  card.querySelector('.rank')!.textContent = rankAt(level).title;
+  card.querySelector<HTMLElement>('.meter i')!.style.width = `${(100 * into) / need}%`;
+  card.querySelector('.meter span')!.textContent = `${Math.floor(into)} / ${need} XP`;
+  const canvas = card.querySelector('canvas')!;
+  const c = canvas.getContext('2d')!;
+  c.clearRect(0, 0, canvas.width, canvas.height);
+  c.save();
+  c.translate(66, 150);
+  c.scale(1.24, 1.24);
+  drawKeeper(c, level, performance.now() / 1000, false);
+  c.restore();
+}
+
 export interface HubActions {
+  name(): string;
   play(world: WorldId): void;
   playDaily(): void;
   /** The big button: another run, or back to the paused one. */
@@ -38,6 +74,7 @@ export interface HubActions {
   /** Shows a video and, if it was watched, pays the amount again. */
   double(amount: number): Promise<boolean>;
   bought(): void;
+  levelUp(): void;
   portrait(canvas: HTMLCanvasElement, kind: MonsterKind, met: boolean): void;
   today(): number;
 }
@@ -47,11 +84,15 @@ export class Hub {
   private tab: Tab = 'goals';
   private payout: Payout | undefined;
   private run: RunResult | undefined;
+  private bought: PerkId | undefined;
+  /** Experience shown on the card, which climbs after a run. */
+  private shownXp = 0;
 
   constructor(private profile: Profile, private actions: HubActions) {
     for (const button of document.querySelectorAll<HTMLButtonElement>('[data-tab]')) {
       button.addEventListener('click', () => {
         this.tab = button.dataset.tab as Tab;
+        this.bought = undefined;
         this.draw();
         $('list').scrollTop = 0;
       });
@@ -119,9 +160,44 @@ export class Hub {
     $('again').textContent = 'Shake again';
     this.tab = 'goals';
     this.show();
+    this.countUp(run, payout);
+  }
+
+  /** Rolls the score and experience up, then announces any new level. */
+  private countUp(run: RunResult, payout: Payout): void {
+    const began = performance.now();
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const tick = () => {
+      if (this.payout !== payout || !this.open) return;
+      const k = calm ? 1 : Math.min(1, (performance.now() - began) / 1100);
+      const eased = 1 - (1 - k) ** 3;
+      $('final').textContent = num(Math.round(run.score * eased));
+      this.shownXp = payout.xpBefore + payout.xp * eased;
+      if (k < 1) {
+        requestAnimationFrame(tick);
+        return;
+      }
+      const before = levelOf(payout.xpBefore).level;
+      const { level } = levelOf(payout.xpBefore + payout.xp);
+      if (level === before) return;
+      const wear = RANKS.filter((r) => r.level > before && r.level <= level && r.wear).map((r) => r.wear);
+      const news = wear.length > 0 ? ` Flurry got ${wear.join(' and ')}!` : '';
+      $('level-up').textContent = `Level ${level}!${news}`;
+      $('level-up').hidden = false;
+      this.actions.levelUp();
+    };
+    requestAnimationFrame(tick);
+  }
+
+  /** Keeps Flurry moving while the screen is open. */
+  animate(): void {
+    if (this.open) drawCard(document.querySelector('#hub .me')!, this.shownXp, this.actions.name());
   }
 
   private show(): void {
+    this.shownXp = this.profile.xp;
+    this.bought = undefined;
+    $('level-up').hidden = true;
     $('double').hidden = !this.payout || this.payout.total === 0 || !this.actions.canDouble();
     $('double-label').textContent = 'Watch a video to double it';
     this.draw();
@@ -172,7 +248,7 @@ export class Hub {
     const about = paid
       ? `Done today. Streak: ${streak} ${streak === 1 ? 'day' : 'days'}. New globe tomorrow.`
       : `Same for everyone, no upgrades. Reach wave ${DAILY_WAVE} for ${dailyReward(streak)} snowflakes${streak > 1 ? ` and day ${streak} of your streak` : ''}.`;
-    const today = el('div', 'row today',
+    const today = el('div', 'row tile today', icon('sun'),
       el('div', '', `Daily globe: ${WORLDS[world].name}`, el('small', '', about + best)),
       this.button(paid ? 'Again' : 'Play', () => this.actions.playDaily()));
     const done = (this.payout?.goals ?? []).filter((g) => g.done);
@@ -182,9 +258,10 @@ export class Hub {
   private goalRow(g: GoalView): HTMLElement {
     const fill = el('i');
     fill.style.width = `${(100 * g.now) / g.target}%`;
-    return el('div', g.done ? 'row done' : 'row',
-      el('div', '', g.text, el('small', '', g.done ? 'Done!' : `${num(g.now)} of ${num(g.target)}`), el('div', 'meter', fill)),
-      el('div', '', flakes(g.reward, '+')));
+    const count = g.done ? 'Complete!' : `${num(g.now)} / ${num(g.target)}`;
+    return el('div', g.done ? 'row tile done' : 'row tile', icon(g.done ? 'check' : g.icon),
+      el('div', '', g.name, el('small', '', g.text), el('div', 'meter', fill, el('span', '', count))),
+      el('div', 'pay', flakes(g.reward, '+')));
   }
 
   private perkRows(): HTMLElement[] {
@@ -192,13 +269,23 @@ export class Hub {
       const perk = PERKS[id];
       const cost = perkCost(this.profile, id);
       const have = this.profile.perks[id] ?? 0;
-      return el('div', 'row',
-        el('div', '', perk.name, el('small', '', `${perk.text} Level ${have} of ${perk.costs.length}.`)),
-        cost === undefined
-          ? this.button('Full', () => {}, false)
+      const full = cost === undefined;
+      const pips = el('div', 'pips', ...perk.costs.map((_, i) => el('i', i < have ? 'on' : '')));
+      const now = have > 0 ? `Now: ${perk.effect(have)}` : 'Not bought yet';
+      const row = el('div', `row tile perk${id === this.bought ? ' pop' : ''}`, icon(perk.icon),
+        el('div', '',
+          el('div', 'name', perk.name, el('span', full ? 'lv max' : 'lv', full ? 'Max level' : `Level ${have}`)),
+          pips,
+          el('small', '', now),
+          el('small', 'then', full ? '' : `Next: ${perk.effect(have + 1)}`)),
+        full
+          ? this.button('Max', () => {}, false)
           : this.button(flakes(cost), () => {
-            if (buyPerk(this.profile, id)) this.purchased();
+            if (!buyPerk(this.profile, id)) return;
+            this.bought = id;
+            this.purchased();
           }, cost <= this.profile.flakes));
+      return row;
     });
   }
 

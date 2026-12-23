@@ -1,9 +1,11 @@
 import { Sound } from './audio';
 import { autopilot } from './autopilot';
-import { isBoss, STEP } from './config';
-import { Hub, type Tab } from './hub';
+import { BOSS_EVERY, isBoss, STEP } from './config';
+import { drawCard, flakes, Hub, type Tab } from './hub';
+import { iconSvg, type IconId } from './icons';
 import {
-  activeGoals, DAILY_WAVE, dailyGlobe, dailyReward, dayOf, finishRun, loadProfile, newProfile, STANDS, streakToday,
+  activeGoals, DAILY_WAVE, dailyGlobe, dailyReward, dayOf, finishRun, levelOf, loadProfile, newProfile, PERK_IDS,
+  perkCost, startCharge, STANDS, streakToday, WORLD_COSTS,
 } from './meta';
 import * as platform from './platform';
 import { store } from './platform';
@@ -25,7 +27,7 @@ const stage = $<HTMLCanvasElement>('stage');
 const renderer = new Renderer(stage);
 const sound = new Sound();
 
-await platform.initPlatform((muted) => sound.setForced(muted));
+await platform.initPlatform((muted) => sound.setForced(muted), () => void adoptAccount());
 
 const newSeed = () => Math.floor(Math.random() * 2 ** 32);
 const today = () => dayOf(Date.now());
@@ -35,7 +37,24 @@ if (!store.get(PROFILE_KEY)) {
   const old = Math.floor(Number(store.get(OLD_BEST_KEY)));
   if (old > 0) profile.best.village = old;
 }
-const save = () => store.set(PROFILE_KEY, JSON.stringify(profile));
+/** True while an account is being read, so a guest's progress cannot overwrite it. */
+let adopting = false;
+const save = () => {
+  if (!adopting) store.set(PROFILE_KEY, JSON.stringify(profile));
+};
+
+/** After a log-in, the account's own progress wins. A new account keeps what the guest had. */
+async function adoptAccount(): Promise<void> {
+  adopting = true;
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  const saved = store.get(PROFILE_KEY);
+  if (saved) Object.assign(profile, loadProfile(saved));
+  adopting = false;
+  save();
+  if (screen === 'home' && !hub.open) goHome();
+  drawSettings();
+}
+const playerName = () => platform.playerName() ?? 'Flurry';
 
 /** The menu shows a globe that plays itself. */
 let screen: 'home' | 'run' = 'home';
@@ -52,6 +71,7 @@ function newRun(daily?: number): Sim {
   }
   return new Sim(newSeed(), {
     world: profile.world, perks: profile.perks, lesson: screen === 'run' && profile.runs === 0,
+    charge: startCharge(levelOf(profile.xp).level),
   });
 }
 
@@ -106,6 +126,15 @@ function goHome(): void {
 
 function drawHome(): void {
   renderer.stand = STANDS[profile.stand].colors;
+  renderer.level = levelOf(profile.xp).level;
+  $('purse').replaceChildren(flakes(profile.flakes));
+  const affordable: Record<string, boolean> = {
+    perks: PERK_IDS.some((id) => (perkCost(profile, id) ?? Infinity) <= profile.flakes),
+    globes: WORLD_COSTS.some(([id, cost]) => !profile.owned.includes(id) && cost <= profile.flakes),
+  };
+  for (const door of document.querySelectorAll<HTMLElement>('[data-open]')) {
+    door.querySelector<HTMLElement>('.dot')!.hidden = !affordable[door.dataset.open!];
+  }
   const best = profile.best[profile.world];
   $('home-world').textContent = WORLDS[profile.world].name + (best ? `, best ${best.toLocaleString('en')}` : '');
   const day = today();
@@ -133,6 +162,8 @@ const hub = new Hub(profile, {
     start(today());
   },
   primary: again,
+  name: playerName,
+  levelUp: () => sound.chime(),
   home: goHome,
   canDouble: platform.canReward,
   double: watchToDouble,
@@ -237,7 +268,7 @@ function announceGoals(): void {
   for (const goal of activeGoals(profile, sim.result())) {
     if (!goal.done || announced.has(goal.text)) continue;
     announced.add(goal.text);
-    toast(`Goal done: ${goal.text}`);
+    toast(`Quest complete: ${goal.name}`);
     sound.chime();
   }
 }
@@ -250,7 +281,10 @@ function showChoices(): void {
     const card = document.createElement('button');
     card.type = 'button';
     card.className = 'card';
-    card.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${u.icon}"/></svg><b></b><span></span>`;
+    card.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${u.icon}"/></svg><b></b><span></span><em></em>`;
+    const have = sim.level(id);
+    const once = id === 'carpenter' || id === 'rebuild';
+    card.querySelector('em')!.textContent = once ? 'Right now' : have > 0 ? `Level ${have} to ${have + 1}` : 'New';
     card.querySelector('b')!.textContent = u.name;
     card.querySelector('span')!.textContent = u.text;
     card.addEventListener('click', () => pick(i));
@@ -278,6 +312,7 @@ function showGameOver(): void {
   const payout = finishRun(profile, result);
   save();
   showBest();
+  renderer.level = levelOf(profile.xp).level;
   const finished = sim;
   setTimeout(() => {
     if (sim === finished) hub.showResult(result, payout);
@@ -301,6 +336,7 @@ function handle(e: GameEvent): void {
   if (e.type === 'boss') sound.tense = true;
   if (e.type === 'waveStart') {
     sound.tense = false;
+    if (profile.runs === 0 && e.wave === 2) say(`Beat the boss on wave ${BOSS_EVERY}!`, 3.5);
     announceGoals();
   }
   if (e.type === 'waveClear') {
@@ -426,6 +462,13 @@ function drawSettings(): void {
   $('set-sound').setAttribute('aria-checked', String(!sound.muted));
   $('set-music').textContent = `Music: ${sound.musicOn ? 'on' : 'off'}`;
   $('set-music').setAttribute('aria-checked', String(sound.musicOn));
+  const where = platform.savedIn();
+  $('saved').textContent = where === 'account'
+    ? `Progress is saved to your CrazyGames account, ${platform.playerName()}.`
+    : where === 'guest'
+      ? 'Progress is saved on this device. Log in to CrazyGames to keep it everywhere.'
+      : 'Progress is saved in this browser.';
+  $('set-sign-in').hidden = where !== 'guest';
   $('set-reset').textContent = eraseArmed ? 'Tap again to erase everything' : 'Erase progress';
 }
 $('help-open').addEventListener('click', () => {
@@ -444,6 +487,7 @@ $('set-music').addEventListener('click', () => {
   store.set(NO_MUSIC_KEY, sound.musicOn ? '' : '1');
   drawSettings();
 });
+$('set-sign-in').addEventListener('click', () => platform.signIn());
 $('set-reset').addEventListener('click', () => {
   if (eraseArmed) {
     Object.assign(profile, newProfile());
@@ -466,6 +510,19 @@ $('reroll').addEventListener('click', () => {
   if (sim.reroll()) showChoices();
 });
 window.addEventListener('resize', () => renderer.resize());
+
+const homeCard = document.querySelector<HTMLElement>('#home .me')!;
+for (const slot of document.querySelectorAll<HTMLElement>('[data-icon]')) {
+  slot.innerHTML = iconSvg(slot.dataset.icon as IconId);
+}
+
+/** One dot for each wave up to the next boss, who gets a crown. */
+const track = Array.from({ length: BOSS_EVERY }, (_, i) => {
+  const dot = document.createElement('i');
+  if (i === BOSS_EVERY - 1) dot.innerHTML = iconSvg('crown');
+  return dot;
+});
+$('track').append(...track);
 
 // Fixed steps keep the physics identical on 60 Hz and 165 Hz screens.
 let last = performance.now();
@@ -491,8 +548,14 @@ function frame(now: number): void {
     for (const e of sim.takeEvents()) handle(e);
   }
   renderer.draw(sim, paused ? 0 : dt);
+  hub.animate();
+  if (screen === 'home' && !hub.open) drawCard(homeCard, profile.xp, playerName());
   $('score').textContent = sim.score.toLocaleString('en');
-  $('wave').textContent = sim.daily === undefined ? `Wave ${sim.wave}` : `Daily, wave ${sim.wave}`;
+  $('wave-text').textContent = sim.daily === undefined ? `Wave ${sim.wave}` : `Daily, wave ${sim.wave}`;
+  track.forEach((dot, i) => {
+    const at = (sim.wave - 1) % BOSS_EVERY;
+    dot.className = i < at ? 'past' : i === at ? 'here' : '';
+  });
   $('storm-fill').style.height = `${Math.round(sim.charge * 100)}%`;
   $<HTMLButtonElement>('storm').disabled = sim.charge < 1;
   coach(real);

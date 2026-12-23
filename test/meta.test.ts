@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { STEP } from '../src/config';
 import {
-  activeGoals, buyPerk, buyWorld, dailyGlobe, dailyReward, finishRun, loadProfile, newProfile, useStand, type RunResult,
+  activeGoals, buyPerk, buyWorld, dailyGlobe, dailyReward, finishRun, levelOf, levelPay, loadProfile, newProfile, rankAt,
+  startCharge, useStand, xpNeeded, type RunResult,
 } from '../src/meta';
 import { Sim } from '../src/sim';
 import { WORLD_IDS } from '../src/worlds';
@@ -9,6 +10,33 @@ import { careful, idle, play } from './bots';
 
 const result = (over: Partial<RunResult> = {}): RunResult => ({
   world: 'village', score: 100, wave: 3, kills: 8, bestCombo: 2, byKind: {}, flawless: 0, calmWave: 1, ...over,
+});
+
+describe('character level', () => {
+  it('climbs with experience and pays once for each new level', () => {
+    const p = newProfile();
+    p.xp = xpNeeded(1) - 1;
+    const pay = finishRun(p, result({ kills: 5, wave: 1 }));
+    expect(pay.xp).toBe(10);
+    expect(levelOf(p.xp)).toEqual({ level: 2, into: 9, need: xpNeeded(2) });
+    expect(pay.levels).toBe(levelPay(2));
+    expect(finishRun(p, result({ kills: 1, wave: 1 })).levels).toBe(0);
+    expect(rankAt(2).title).toBe('Globe Guard');
+  });
+
+  it('survives saving, and older saves get credit for past monsters', () => {
+    const p = newProfile();
+    p.xp = 777;
+    expect(loadProfile(JSON.stringify(p)).xp).toBe(777);
+    const { xp: _, ...old } = { ...p, book: { grub: 50 } };
+    expect(loadProfile(JSON.stringify(old)).xp).toBe(100);
+  });
+
+  it('starts runs with some storm ready, never a full one', () => {
+    expect(startCharge(1)).toBe(0);
+    expect(startCharge(99)).toBeLessThan(0.5);
+    expect(new Sim(1, { charge: 0.3 }).charge).toBe(0.3);
+  });
 });
 
 describe('goals', () => {

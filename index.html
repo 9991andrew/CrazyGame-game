@@ -16,8 +16,12 @@
         <div id="best"></div>
       </div>
       <div id="right">
-        <div id="wave">Wave 1</div>
-        <button id="menu" type="button" aria-label="Goals, upgrades and globes">
+        <div id="wave"><span id="wave-text"></span><div id="track" aria-hidden="true"></div></div>
+        <div id="purse"></div>
+        <button id="help-open" type="button" aria-label="How to play and settings">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9a3 3 0 1 0 .01 0M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M5.600 18.400l2.100-2.100M16.300 7.700l2.100-2.100" /></svg>
+        </button>
+        <button id="menu" type="button" aria-label="Pause">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14" /></svg>
         </button>
         <button id="mute" type="button" aria-label="Mute sound" aria-pressed="false">
@@ -37,16 +41,15 @@
     <div id="home">
       <div id="home-menu">
         <h1 id="logo"><span>Shakedown</span> <span>Village</span></h1>
-        <button id="play" class="big" type="button">Play</button>
-        <div id="home-world"></div>
+        <div class="me"></div>
+        <button id="play" class="big" type="button">Play<small id="home-world"></small></button>
         <button id="home-daily" type="button"></button>
         <div id="doors">
-          <button type="button" data-open="globes">Globes</button>
-          <button type="button" data-open="perks">Upgrades</button>
-          <button type="button" data-open="goals">Goals</button>
-          <button type="button" data-open="book">Monsters</button>
+          <button type="button" data-open="goals"><span class="icon" data-icon="star"></span>Quests<i class="dot" hidden></i></button>
+          <button type="button" data-open="perks"><span class="icon" data-icon="up"></span>Upgrades<i class="dot" hidden></i></button>
+          <button type="button" data-open="globes"><span class="icon" data-icon="globe"></span>Globes<i class="dot" hidden></i></button>
+          <button type="button" data-open="book"><span class="icon" data-icon="book"></span>Monsters<i class="dot" hidden></i></button>
         </div>
-        <button id="help-open" type="button">How to play and settings</button>
       </div>
     </div>
     <div id="coach" aria-hidden="true" hidden>
@@ -68,21 +71,25 @@
         <p id="final-best"></p>
         <p id="final-stats"></p>
         <div id="earned"></div>
+        <div class="me"></div>
+        <div id="level-up" hidden></div>
         <button id="double" type="button" hidden>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM10 9l5 3-5 3z" /></svg>
           <span id="double-label"></span>
         </button>
-        <button id="again" class="big" type="button"></button>
-        <button id="to-home" type="button">Main menu</button>
+        <div id="actions">
+          <button id="again" class="big" type="button"></button>
+          <button id="to-home" type="button">Main menu</button>
+        </div>
         <p id="next"></p>
       </div>
       <div id="shop">
         <div id="bar">
           <div role="tablist">
-            <button type="button" role="tab" data-tab="goals">Goals</button>
-            <button type="button" role="tab" data-tab="perks">Upgrades</button>
-            <button type="button" role="tab" data-tab="globes">Globes</button>
-            <button type="button" role="tab" data-tab="book">Monsters</button>
+            <button type="button" role="tab" data-tab="goals"><span class="icon" data-icon="star"></span>Quests</button>
+            <button type="button" role="tab" data-tab="perks"><span class="icon" data-icon="up"></span>Upgrades</button>
+            <button type="button" role="tab" data-tab="globes"><span class="icon" data-icon="globe"></span>Globes</button>
+            <button type="button" role="tab" data-tab="book"><span class="icon" data-icon="book"></span>Monsters</button>
           </div>
           <div id="flakes" aria-label="Snowflakes"></div>
         </div>
@@ -91,18 +98,18 @@
     </div>
     <div id="help" class="panel" hidden>
       <div id="help-body">
-        <h1>How to play</h1>
+        <h1>Save the village</h1>
         <ul>
-          <li>Drag anywhere, or use the arrow keys, to shake the globe.</li>
-          <li>Big, sharp swings slam monsters into the glass. Quick jitters do very little.</li>
-          <li>Shaking also strains the village. If the bar on the stand fills, the ground quakes.</li>
-          <li>Squash several monsters quickly for a combo.</li>
-          <li>Squashing monsters charges a snowstorm. Press Space or the Storm button to let it loose.</li>
-          <li>A boss arrives every fifth wave. Press P to pause.</li>
+          <li>Keep at least one house standing. A boss comes every fifth wave.</li>
+          <li>Drag, or hold the arrow keys, to swing the globe. Big swings slam monsters into the glass.</li>
+          <li>Do not overdo it. When the strain bar fills, a quake hurts the houses.</li>
+          <li>Squash monsters to charge the snowstorm, then press Space or tap Storm.</li>
         </ul>
+        <p id="saved"></p>
         <div id="settings">
           <button id="set-sound" type="button" role="switch">Sound</button>
           <button id="set-music" type="button" role="switch">Music</button>
+          <button id="set-sign-in" type="button" hidden>Log in to save</button>
           <button id="set-reset" type="button">Erase progress</button>
         </div>
         <button id="help-close" class="big" type="button">Done</button>
