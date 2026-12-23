@@ -30,7 +30,10 @@ export const QUAKE_DAMAGE = 18;
 
 export const COMBO_TIME = 1.6;
 
-export type MonsterKind = 'grub' | 'bat' | 'limpet' | 'bomb' | 'brute';
+export const GOLD_CHANCE = 0.22;
+export const GOLD_STAY = 8;
+
+export type MonsterKind = 'grub' | 'bat' | 'limpet' | 'bomb' | 'brute' | 'gold';
 
 export interface KindStats {
   radius: number;
@@ -52,4 +55,6 @@ export const KINDS: Record<MonsterKind, KindStats> = {
   limpet: { radius: 19, hp: 2, speed: 18, bite: 11, score: 25, grip: 17000, wave: 3, cost: 2 },
   bomb: { radius: 18, hp: 1, speed: 30, bite: 45, score: 20, grip: 5000, wave: 4, cost: 2 },
   brute: { radius: 31, hp: 5, speed: 15, bite: 20, score: 60, grip: 9000, wave: 5, cost: 4 },
+  // Never part of the budget: it dashes through on its own and digs itself out again.
+  gold: { radius: 17, hp: 1, speed: 95, bite: 0, score: 100, grip: 5000, wave: 999, cost: 0 },
 };

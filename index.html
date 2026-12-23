@@ -16,6 +16,9 @@
       </div>
       <div id="right">
         <div id="wave">Wave 1</div>
+        <button id="menu" type="button" aria-label="Goals, upgrades and globes">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14" /></svg>
+        </button>
         <button id="mute" type="button" aria-label="Mute sound" aria-pressed="false">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor" />
@@ -30,13 +33,30 @@
       <h1 id="choose-title"></h1>
       <p>Pick one to keep for this run</p>
       <div id="cards"></div>
+      <button id="reroll" type="button"></button>
     </div>
-    <div id="over" class="panel" hidden>
-      <h1>The village fell</h1>
-      <div id="final"></div>
-      <p id="final-best"></p>
-      <p id="final-stats"></p>
-      <button id="again" type="button">Shake again</button>
+    <div id="toast" role="status"></div>
+    <div id="hub" class="panel" hidden>
+      <div id="result">
+        <h1 id="title"></h1>
+        <div id="final"></div>
+        <p id="final-best"></p>
+        <p id="final-stats"></p>
+        <div id="earned"></div>
+        <button id="again" class="big" type="button"></button>
+        <p id="next"></p>
+      </div>
+      <div id="shop">
+        <div id="bar">
+          <div role="tablist">
+            <button type="button" role="tab" data-tab="goals">Goals</button>
+            <button type="button" role="tab" data-tab="perks">Upgrades</button>
+            <button type="button" role="tab" data-tab="globes">Globes</button>
+          </div>
+          <div id="flakes" aria-label="Snowflakes"></div>
+        </div>
+        <div id="list"></div>
+      </div>
     </div>
     <script type="module" src="./src/main.ts"></script>
   </body>

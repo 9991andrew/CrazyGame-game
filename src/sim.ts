@@ -1,10 +1,12 @@
 import {
-  COMBO_TIME, DAMPING, FLING, GRAVITY, GROUND_Y, HOUSE_H, HOUSE_HP, HOUSE_HURT_SPEED, HOUSE_W, HOUSE_X,
+  COMBO_TIME, DAMPING, FLING, GOLD_CHANCE, GOLD_STAY, GRAVITY, GROUND_Y, HOUSE_H, HOUSE_HP, HOUSE_HURT_SPEED, HOUSE_W, HOUSE_X,
   HURT_SPEED, KINDS, MAX_OFFSET, MAX_SPEED, QUAKE_DAMAGE, RADIUS, SPRING, STEP,
   STRAIN_DECAY, STRAIN_FREE_ACCEL, STRAIN_GAIN, type MonsterKind,
 } from './config';
+import type { PerkId, RunResult } from './meta';
 import { Rng } from './rng';
 import { UPGRADES, type UpgradeId } from './upgrades';
+import { WORLDS, type World, type WorldId } from './worlds';
 
 export interface Monster {
   id: number;
@@ -23,6 +25,8 @@ export interface Monster {
   spin: number;
   /** Seconds since it was last hurt, for the flash. */
   hurtAgo: number;
+  /** Seconds until a golden monster escapes. */
+  leavesIn: number;
 }
 
 export interface House {
@@ -40,11 +44,19 @@ export type GameEvent =
   | { type: 'houseHurt'; x: number; y: number; damage: number }
   | { type: 'houseLost'; x: number; y: number }
   | { type: 'quake' }
+  | { type: 'escaped'; x: number; y: number }
   | { type: 'waveStart'; wave: number }
   | { type: 'waveClear'; wave: number }
   | { type: 'gameOver' };
 
 export type Phase = 'playing' | 'choosing' | 'over';
+
+export interface RunOptions {
+  world?: WorldId;
+  perks?: Partial<Record<PerkId, number>>;
+  /** Day number, for the daily globe. */
+  daily?: number;
+}
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
@@ -60,7 +72,15 @@ export class Sim {
   strain = 0;
   time = 0;
   monsters: Monster[] = [];
-  houses: House[] = HOUSE_X.map((x) => ({ x, hp: HOUSE_HP, hurtAgo: 9, safeFor: 0 }));
+  houses: House[];
+  readonly houseMax: number;
+  readonly worldId: WorldId;
+  readonly daily: number | undefined;
+  byKind: Partial<Record<MonsterKind, number>> = {};
+  flawless = 0;
+  quakes = 0;
+  calmWave = 1;
+  rerolls: number;
   choices: UpgradeId[] = [];
   upgrades = new Map<UpgradeId, number>();
   events: GameEvent[] = [];
@@ -73,14 +93,39 @@ export class Sim {
   private nextId = 1;
   private queue: MonsterKind[] = [];
   private spawnIn = 0;
+  private goldIn = Infinity;
+  private world: World;
+  private perks: Partial<Record<PerkId, number>>;
 
-  constructor(seed: number) {
+  constructor(seed: number, options: RunOptions = {}) {
     this.rng = new Rng(seed);
+    this.worldId = options.world ?? 'village';
+    this.world = WORLDS[this.worldId];
+    this.perks = options.perks ?? {};
+    this.daily = options.daily;
+    this.rerolls = this.perk('reroll');
+    this.houseMax = HOUSE_HP * (1 + this.perk('bricks') * 0.1);
+    this.houses = HOUSE_X.map((x) => ({ x, hp: this.houseMax, hurtAgo: 9, safeFor: 0 }));
+    if (this.perk('gift')) {
+      const useful = (Object.keys(UPGRADES) as UpgradeId[]).filter((id) => UPGRADES[id].max < 99);
+      this.upgrades.set(this.rng.pick(useful), 1);
+    }
     this.startWave();
   }
 
   level(id: UpgradeId): number {
     return this.upgrades.get(id) ?? 0;
+  }
+
+  private perk(id: PerkId): number {
+    return this.perks[id] ?? 0;
+  }
+
+  result(): RunResult {
+    return {
+      world: this.worldId, score: this.score, wave: this.wave, kills: this.kills, bestCombo: this.bestCombo,
+      byKind: this.byKind, flawless: this.flawless, calmWave: this.calmWave, daily: this.daily,
+    };
   }
 
   /** Point the globe at an offset from its base. Longer pulls are cut to the limit. */
@@ -95,10 +140,10 @@ export class Sim {
     const id = this.choices[index];
     if (this.phase !== 'choosing' || !id) return false;
     this.upgrades.set(id, this.level(id) + 1);
-    if (id === 'carpenter') this.repair(HOUSE_HP * 0.4);
+    if (id === 'carpenter') this.repair(this.houseMax * 0.4);
     if (id === 'rebuild') {
       const lost = this.houses.find((h) => h.hp <= 0);
-      if (lost) lost.hp = HOUSE_HP / 2;
+      if (lost) lost.hp = this.houseMax / 2;
     }
     this.choices = [];
     this.phase = 'playing';
@@ -153,11 +198,12 @@ export class Sim {
 
   private updateStrain(dt: number): void {
     const accel = Math.hypot(this.globe.ax, this.globe.ay);
-    const gain = STRAIN_GAIN * Math.pow(0.75, this.level('roots'));
+    const gain = STRAIN_GAIN * Math.pow(0.75, this.level('roots')) * (1 - this.perk('calm') * 0.06);
     this.strain += Math.max(0, accel - STRAIN_FREE_ACCEL) * gain * dt;
     this.strain = Math.max(0, this.strain - STRAIN_DECAY * dt);
     if (this.strain >= 1) {
       this.strain = 0.35;
+      this.quakes += 1;
       this.events.push({ type: 'quake' });
       for (const h of this.houses) this.hurtHouse(h, QUAKE_DAMAGE);
     }
@@ -166,6 +212,9 @@ export class Sim {
   private startWave(): void {
     this.wave += 1;
     this.strain = 0;
+    if (this.quakes === 0) this.calmWave = this.wave;
+    const golden = this.wave > 1 && this.rng.next() < GOLD_CHANCE * (1 + this.perk('luck') * 0.5);
+    this.goldIn = golden ? this.rng.range(1.5, 4) : Infinity;
     let budget = 2 + this.wave * 2.8;
     const kinds = (Object.keys(KINDS) as MonsterKind[]).filter((k) => KINDS[k].wave <= this.wave);
     this.queue = [];
@@ -176,7 +225,8 @@ export class Sim {
       budget -= KINDS[debut].cost;
     }
     while (budget >= 1) {
-      const kind = this.rng.pick(kinds.filter((k) => KINDS[k].cost <= budget));
+      const swarm = this.wave > 1 && this.rng.next() < this.world.batShare && KINDS.bat.cost <= budget;
+      const kind = swarm ? 'bat' : this.rng.pick(kinds.filter((k) => KINDS[k].cost <= budget));
       this.queue.push(kind);
       budget -= KINDS[kind].cost;
     }
@@ -191,6 +241,19 @@ export class Sim {
     this.score += this.wave * 25;
     this.repair(8);
     this.events.push({ type: 'waveClear', wave: this.wave });
+    if (this.houses.every((h) => h.hp > 0)) this.flawless = this.wave;
+    this.drawChoices();
+  }
+
+  /** Swaps the three offered upgrades, if the player has a swap left. */
+  reroll(): boolean {
+    if (this.phase !== 'choosing' || this.rerolls <= 0) return false;
+    this.rerolls -= 1;
+    this.drawChoices();
+    return true;
+  }
+
+  private drawChoices(): void {
     const lost = this.houses.some((h) => h.hp <= 0);
     const pool = (Object.keys(UPGRADES) as UpgradeId[]).filter(
       (id) => this.level(id) < UPGRADES[id].max && (id !== 'rebuild' || lost),
@@ -204,6 +267,11 @@ export class Sim {
   }
 
   private updateSpawns(dt: number): void {
+    this.goldIn -= dt;
+    if (this.goldIn <= 0) {
+      this.goldIn = Infinity;
+      this.spawn('gold');
+    }
     if (this.queue.length === 0) return;
     this.spawnIn -= dt;
     if (this.spawnIn > 0) return;
@@ -217,13 +285,13 @@ export class Sim {
     const side = this.rng.next() < 0.5 ? -1 : 1;
     // Gaps between houses only fit small monsters; large ones start at the rim.
     const gaps = [-90, 0, 90];
-    const inGap = !flying && stats.radius < 19 && this.rng.next() < 0.3;
+    const inGap = !flying && kind !== 'gold' && stats.radius < 19 && this.rng.next() < 0.3;
     const x = at?.x ?? (inGap ? this.rng.pick(gaps) : side * this.rng.range(flying ? 40 : 212, 238));
     const y = at?.y ?? (flying ? this.rng.range(-190, -120) : GROUND_Y - stats.radius);
     const m: Monster = {
       id: this.nextId++, kind, x, y, vx: 0, vy: 0, hp: stats.hp,
       state: at ? 'free' : 'emerging', timer: 0.8, biteIn: 1, biting: false,
-      facing: -side, spin: 0, hurtAgo: 9,
+      facing: -side, spin: 0, hurtAgo: 9, leavesIn: GOLD_STAY,
     };
     this.monsters.push(m);
     return m;
@@ -251,7 +319,10 @@ export class Sim {
 
     // Thrown about: the globe accelerates, so everything loose is flung the other way.
     m.vx -= g.ax * FLING * dt;
-    m.vy += (GRAVITY - g.ay * FLING) * dt;
+    m.vy += (GRAVITY * this.world.gravity - g.ay * FLING) * dt;
+    const slow = Math.exp(-this.world.drag * dt);
+    m.vx *= slow;
+    m.vy *= slow;
     const speed = Math.hypot(m.vx, m.vy);
     if (speed > MAX_SPEED) {
       m.vx *= MAX_SPEED / speed;
@@ -280,12 +351,27 @@ export class Sim {
     }
   }
 
+  /** Golden monsters ignore the houses, dash back and forth, then dig themselves out. */
+  private dash(m: Monster, dt: number): void {
+    m.y = GROUND_Y - KINDS.gold.radius;
+    m.x += m.facing * KINDS.gold.speed * dt;
+    if (Math.abs(m.x) > 236) m.facing = -Math.sign(m.x);
+    m.leavesIn -= dt;
+    if (m.leavesIn > 0) return;
+    m.hp = 0;
+    this.events.push({ type: 'escaped', x: m.x, y: m.y });
+  }
+
   private crawl(m: Monster, dt: number): void {
+    if (m.kind === 'gold') {
+      this.dash(m, dt);
+      return;
+    }
     const stats = KINDS[m.kind];
     const standing = this.houses.filter((h) => h.hp > 0);
     if (standing.length === 0) return;
     const house = standing.reduce((a, b) => (Math.abs(b.x - m.x) < Math.abs(a.x - m.x) ? b : a));
-    const pace = stats.speed * (1 + this.wave * 0.03) * Math.pow(0.8, this.level('treacle'));
+    const pace = stats.speed * this.world.pace * (1 + this.wave * 0.03) * Math.pow(0.8, this.level('treacle'));
     let reached: boolean;
     if (m.kind === 'bat') {
       const dx = house.x - m.x;
@@ -391,9 +477,11 @@ export class Sim {
   }
 
   private slam(m: Monster, speed: number, scale: number, glass: boolean): void {
-    if (speed < HURT_SPEED) return;
+    const threshold = HURT_SPEED * this.world.toughness;
+    if (speed < threshold) return;
     this.events.push({ type: 'slam', x: m.x, y: m.y, speed, glass });
-    this.hurt(m, ((speed - HURT_SPEED) / 420) * scale * (1 + this.level('glass') * 0.4));
+    const power = (1 + this.level('glass') * 0.4) * (1 + this.perk('hands') * 0.06);
+    this.hurt(m, ((speed - threshold) / (420 * this.world.toughness)) * scale * power);
   }
 
   private hurt(m: Monster, damage: number): void {
@@ -406,6 +494,7 @@ export class Sim {
   private kill(m: Monster): void {
     m.hp = 0;
     this.kills += 1;
+    this.byKind[m.kind] = (this.byKind[m.kind] ?? 0) + 1;
     this.combo += 1;
     this.bestCombo = Math.max(this.bestCombo, this.combo);
     this.comboLeft = COMBO_TIME + this.level('combo');
@@ -495,7 +584,7 @@ export class Sim {
   }
 
   private repair(amount: number): void {
-    for (const h of this.houses) if (h.hp > 0) h.hp = Math.min(HOUSE_HP, h.hp + amount);
+    for (const h of this.houses) if (h.hp > 0) h.hp = Math.min(this.houseMax, h.hp + amount);
   }
 
   private hurtHouse(h: House, damage: number): void {

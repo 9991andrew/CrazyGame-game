@@ -1,5 +1,6 @@
-import { GROUND_Y, HOUSE_H, HOUSE_HP, HOUSE_W, KINDS, MAX_OFFSET, RADIUS, type MonsterKind } from './config';
+import { GROUND_Y, HOUSE_H, HOUSE_W, KINDS, MAX_OFFSET, RADIUS, type MonsterKind } from './config';
 import type { GameEvent, House, Monster, Sim } from './sim';
+import { WORLDS, type WorldId } from './worlds';
 
 const TAU = Math.PI * 2;
 const SNOW = 300;
@@ -9,7 +10,10 @@ const FUR: Record<MonsterKind, [string, string]> = {
   limpet: ['#ff9130', '#c25a08'],
   bomb: ['#3a3348', '#1c1726'],
   brute: ['#58b957', '#2c7a35'],
+  gold: ['#ffd23f', '#c98a00'],
 };
+/** How the loose flakes fall. Reef bubbles rise instead. */
+const FLOAT: Record<WorldId, number> = { village: 1, moon: 0.2, reef: -0.6, hollow: 0.5 };
 const WALLS = ['#e8553f', '#f3c13a', '#3fa7a0', '#f08fb0'];
 const ROOFS = ['#7d2331', '#8a4a1c', '#1f5a66', '#8c3263'];
 
@@ -22,6 +26,8 @@ interface Bolt { x: number; y: number; toX: number; toY: number; life: number }
 /** Draws the simulation. Everything here is cosmetic and never feeds back into it. */
 export class Renderer {
   scale = 1;
+  private worldId: WorldId = 'village';
+  private look = WORLDS.village.look;
   private ctx: CanvasRenderingContext2D;
   private w = 0;
   private h = 0;
@@ -97,6 +103,10 @@ export class Renderer {
         this.labels.push({ x: 0, y: -30, life: 1.5, size: 44, text: 'Too hard!', color: '#ff6b5e' });
         this.flash = 0.35;
         break;
+      case 'escaped':
+        this.burst(e.x, e.y, 14, [this.look.ground, '#ffd23f'], 220);
+        this.labels.push({ x: e.x, y: e.y - 20, life: 1, size: 24, text: 'Got away!', color: '#ffd23f' });
+        break;
       case 'waveStart':
         this.labels.push({ x: 0, y: -90, life: 1.6, size: 46, text: `Wave ${e.wave}`, color: '#ffffff' });
         break;
@@ -105,6 +115,11 @@ export class Renderer {
 
   draw(sim: Sim, dt: number): void {
     this.time += dt;
+    if (sim.worldId !== this.worldId) {
+      this.worldId = sim.worldId;
+      this.look = WORLDS[sim.worldId].look;
+      this.resize();
+    }
     this.updateEffects(sim, dt);
     const c = this.ctx;
     const g = sim.globe;
@@ -136,10 +151,10 @@ export class Renderer {
     b.height = this.canvas.height;
     const c = b.getContext('2d')!;
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
-    c.fillStyle = '#8c2a4a';
+    c.fillStyle = this.look.wall;
     c.fillRect(0, 0, this.w, this.h);
     // Wallpaper sprigs.
-    c.fillStyle = '#9b3557';
+    c.fillStyle = this.look.sprig;
     const gap = Math.max(54, 92 * this.scale);
     for (let row = 0, y = gap / 2; y < this.h; y += gap * 0.8, row++) {
       for (let x = row % 2 ? 0 : gap / 2; x < this.w + gap; x += gap) {
@@ -155,7 +170,7 @@ export class Renderer {
     }
     const glow = c.createRadialGradient(this.cx, this.cy, 0, this.cx, this.cy, RADIUS * this.scale * 2.2);
     glow.addColorStop(0, 'rgba(255,190,150,.5)');
-    glow.addColorStop(1, 'rgba(90,14,44,.25)');
+    glow.addColorStop(1, 'rgba(40,8,30,.25)');
     c.fillStyle = glow;
     c.fillRect(0, 0, this.w, this.h);
     const shelf = this.cy + 356 * this.scale;
@@ -210,33 +225,34 @@ export class Renderer {
     c.clip();
 
     const sky = c.createLinearGradient(0, -RADIUS, 0, GROUND_Y);
-    sky.addColorStop(0, '#12506b');
-    sky.addColorStop(0.65, '#3f9fae');
-    sky.addColorStop(1, '#bfe6dc');
+    sky.addColorStop(0, this.look.sky[0]);
+    sky.addColorStop(0.65, this.look.sky[1]);
+    sky.addColorStop(1, this.look.sky[2]);
     c.fillStyle = sky;
     c.fillRect(-RADIUS, -RADIUS, RADIUS * 2, RADIUS * 2);
-    c.fillStyle = '#f7f0cf';
+    c.fillStyle = this.look.orb;
     c.beginPath();
     c.arc(130, -165, 30, 0, TAU);
     c.fill();
 
-    c.fillStyle = '#7cc3c6';
+    c.fillStyle = this.look.hill;
     this.hill(-150, 95, 190);
     this.hill(170, 105, 170);
-    c.fillStyle = '#2d7f86';
-    for (const [x, s] of [[-235, 0.9], [-190, 1.2], [-90, 0.8], [2, 1], [92, 0.8], [188, 1.25], [232, 0.95]] as const) this.pine(x, s);
+    c.fillStyle = this.look.decor;
+    c.strokeStyle = this.look.decor;
+    for (const [x, s] of [[-235, 0.9], [-190, 1.2], [-90, 0.8], [2, 1], [92, 0.8], [188, 1.25], [232, 0.95]] as const) this.plant(x, s);
 
-    c.fillStyle = '#f4fbff';
+    c.fillStyle = this.look.ground;
     c.fillRect(-RADIUS, GROUND_Y - 4, RADIUS * 2, RADIUS);
-    c.fillStyle = '#cfe6f0';
+    c.fillStyle = this.look.shade;
     c.beginPath();
     c.ellipse(0, 330, 330, 130, 0, 0, TAU);
     c.fill();
 
-    sim.houses.forEach((h, i) => this.drawHouse(h, i));
+    sim.houses.forEach((h, i) => this.drawHouse(h, i, h.hp / sim.houseMax));
     for (const m of sim.monsters) this.drawMonster(m);
 
-    c.fillStyle = '#ffffff';
+    c.fillStyle = this.look.flake;
     for (const f of this.flakes) {
       c.beginPath();
       c.arc(f.x, f.y, f.r, 0, TAU);
@@ -305,14 +321,14 @@ export class Renderer {
     c.stroke();
   }
 
-  private drawHouse(h: House, i: number): void {
+  private drawHouse(h: House, i: number, health: number): void {
     const c = this.ctx;
     const top = GROUND_Y - HOUSE_H;
     const left = h.x - HOUSE_W / 2;
     if (h.hp <= 0) {
       c.fillStyle = '#7a4a3a';
       for (let n = 0; n < 5; n++) this.box(left + n * 11, GROUND_Y - 9 - ((n * 7) % 11), 14, 14, 2);
-      c.fillStyle = '#f4fbff';
+      c.fillStyle = this.look.ground;
       c.beginPath();
       c.ellipse(h.x, GROUND_Y + 2, 38, 8, 0, 0, TAU);
       c.fill();
@@ -340,12 +356,12 @@ export class Renderer {
     c.lineTo(h.x, top - 3);
     c.lineTo(left + HOUSE_W, top + 23);
     c.stroke();
-    c.fillStyle = h.hp < 35 ? '#5b3b3b' : '#fff1a8';
+    c.fillStyle = health < 0.35 ? '#5b3b3b' : '#fff1a8';
     this.box(h.x - 20, top + 35, 13, 13, 2);
     c.fillStyle = '#4b1a22';
     this.box(h.x + 3, top + 36, 15, 24, 3);
 
-    const hurt = 1 - h.hp / HOUSE_HP;
+    const hurt = 1 - health;
     c.strokeStyle = '#3a1520';
     c.lineWidth = 2.5;
     for (let n = 0; n < Math.floor(hurt * 5); n++) {
@@ -358,11 +374,11 @@ export class Renderer {
       c.stroke();
     }
     c.restore();
-    if (h.hp < HOUSE_HP) {
+    if (health < 1) {
       c.fillStyle = '#12384a';
       this.box(h.x - 24, GROUND_Y + 9, 48, 9, 4);
-      c.fillStyle = h.hp > 50 ? '#4fc06a' : h.hp > 25 ? '#ff9a3d' : '#ff4b3e';
-      this.box(h.x - 22, GROUND_Y + 11, Math.max(4, 44 * (h.hp / HOUSE_HP)), 5, 2);
+      c.fillStyle = health > 0.5 ? '#4fc06a' : health > 0.25 ? '#ff9a3d' : '#ff4b3e';
+      this.box(h.x - 22, GROUND_Y + 11, Math.max(4, 44 * health), 5, 2);
     }
   }
 
@@ -445,6 +461,13 @@ export class Renderer {
         c.stroke();
       }
     }
+    if (m.kind === 'gold') {
+      c.fillStyle = '#fff6c9';
+      for (let i = 0; i < 3; i++) {
+        const a = this.time * 3 + (i * TAU) / 3;
+        this.star(Math.cos(a) * r * 1.6, Math.sin(a) * r * 1.6, 5 + Math.sin(this.time * 9 + i) * 2);
+      }
+    }
     if (m.kind === 'brute') {
       c.fillStyle = '#fff1d6';
       for (const s of [-1, 1]) {
@@ -512,7 +535,7 @@ export class Renderer {
     for (const f of this.flakes) {
       const drag = Math.exp(-(1.1 + f.r * 0.25) * dt);
       f.vx = (f.vx - g.ax * 0.75 * dt) * drag + (Math.random() - 0.5) * 60 * dt;
-      f.vy = (f.vy + (70 + f.r * 25 - g.ay * 0.75) * dt) * drag;
+      f.vy = (f.vy + ((70 + f.r * 25) * FLOAT[this.worldId] - g.ay * 0.75) * dt) * drag;
       f.x += f.vx * dt;
       f.y += f.vy * dt;
       if (f.y > GROUND_Y + f.r) {
@@ -572,16 +595,56 @@ export class Renderer {
     c.fill();
   }
 
-  private pine(x: number, s: number): void {
+  private plant(x: number, s: number): void {
     const c = this.ctx;
-    for (let i = 0; i < 3; i++) {
-      const y = GROUND_Y - i * 21 * s;
+    c.lineCap = 'round';
+    if (this.worldId === 'village') {
+      for (let i = 0; i < 3; i++) {
+        const y = GROUND_Y - i * 21 * s;
+        c.beginPath();
+        c.moveTo(x - (25 - i * 6) * s, y);
+        c.lineTo(x, y - 40 * s);
+        c.lineTo(x + (25 - i * 6) * s, y);
+        c.fill();
+      }
+    } else if (this.worldId === 'moon') {
+      // Glass-domed huts with aerials.
       c.beginPath();
-      c.moveTo(x - (25 - i * 6) * s, y);
-      c.lineTo(x, y - 40 * s);
-      c.lineTo(x + (25 - i * 6) * s, y);
+      c.arc(x, GROUND_Y, 25 * s, Math.PI, 0);
       c.fill();
+      c.lineWidth = 3 * s;
+      this.line(x, GROUND_Y - 22 * s, x, GROUND_Y - 50 * s);
+      c.beginPath();
+      c.arc(x, GROUND_Y - 53 * s, 6 * s, 0, TAU);
+      c.fill();
+    } else {
+      // Coral fingers sway. Dead branches do not.
+      const reef = this.worldId === 'reef';
+      const sway = reef ? Math.sin(this.time * 1.4 + x) * 5 : 0;
+      c.lineWidth = (reef ? 11 : 7) * s;
+      this.line(x, GROUND_Y, x + sway * 0.5, GROUND_Y - 45 * s);
+      for (const [from, dx, to] of [[18, -20, 48], [28, 20, 62], [42, -9, 78]] as const) {
+        c.lineWidth = (reef ? 9 : 4) * s;
+        this.line(x + sway * 0.3, GROUND_Y - from * s, x + dx * s + sway, GROUND_Y - to * s);
+      }
     }
+  }
+
+  private line(x1: number, y1: number, x2: number, y2: number): void {
+    this.ctx.beginPath();
+    this.ctx.moveTo(x1, y1);
+    this.ctx.lineTo(x2, y2);
+    this.ctx.stroke();
+  }
+
+  private star(x: number, y: number, size: number): void {
+    const c = this.ctx;
+    c.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const d = i % 2 ? size * 0.35 : size;
+      c.lineTo(x + Math.cos((i * TAU) / 8) * d, y + Math.sin((i * TAU) / 8) * d);
+    }
+    c.fill();
   }
 
   private box(x: number, y: number, w: number, h: number, r: number): void {

@@ -1,0 +1,191 @@
+import {
+  activeGoals, buyPerk, buyWorld, dailyGlobe, dailyReward, PERK_IDS, perkCost, PERKS, streakToday, DAILY_WAVE,
+  type GoalView, type Payout, type Profile, type RunResult,
+} from './meta';
+import { WORLD_IDS, WORLDS, type WorldId } from './worlds';
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const num = (n: number) => n.toLocaleString('en');
+type Tab = 'goals' | 'perks' | 'globes';
+type Child = Node | string;
+
+function el(tag: string, className = '', ...children: Child[]): HTMLElement {
+  const node = document.createElement(tag);
+  node.className = className;
+  node.append(...children);
+  return node;
+}
+
+function flakes(n: number, sign = ''): DocumentFragment {
+  const out = document.createDocumentFragment();
+  const icon = el('span', 'flake');
+  icon.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M3.500 7l17 10M20.500 7l-17 10" stroke-width="3"/></svg>';
+  out.append(icon, `${sign}${num(n)}`);
+  return out;
+}
+
+export interface HubActions {
+  play(world: WorldId): void;
+  playDaily(): void;
+  /** The big button: another run, or back to the paused one. */
+  primary(): void;
+  bought(): void;
+  today(): number;
+}
+
+/** The screen between runs: what you earned, what is next and what to spend on. */
+export class Hub {
+  private tab: Tab = 'goals';
+  private payout: Payout | undefined;
+  private run: RunResult | undefined;
+
+  constructor(private profile: Profile, private actions: HubActions) {
+    for (const button of document.querySelectorAll<HTMLButtonElement>('[data-tab]')) {
+      button.addEventListener('click', () => {
+        this.tab = button.dataset.tab as Tab;
+        this.draw();
+        $('list').scrollTop = 0;
+      });
+    }
+    $('again').addEventListener('click', () => actions.primary());
+  }
+
+  get open(): boolean {
+    return !$('hub').hidden;
+  }
+
+  close(): void {
+    $('hub').hidden = true;
+  }
+
+  showPaused(run: RunResult): void {
+    this.payout = undefined;
+    this.run = run;
+    $('title').textContent = 'Paused';
+    $('final').textContent = num(run.score);
+    $('final-best').textContent = `Wave ${run.wave}`;
+    $('final-stats').textContent = '';
+    $('earned').textContent = '';
+    $('again').textContent = 'Resume';
+    this.show();
+  }
+
+  showResult(run: RunResult, payout: Payout): void {
+    this.payout = payout;
+    this.run = undefined;
+    const daily = run.daily !== undefined;
+    const best = daily ? this.profile.daily.best : (this.profile.best[run.world] ?? 0);
+    $('title').textContent = 'The village fell';
+    $('final').textContent = num(run.score);
+    $('final-best').textContent = payout.record && run.score > 0
+      ? 'New best score!'
+      : `${daily ? "Today's best" : 'Best'} ${num(best)}`;
+    $('final-stats').textContent = `Wave ${run.wave}, ${run.kills} squashed, best combo ×${run.bestCombo}`;
+    $('earned').replaceChildren(flakes(payout.total, '+'), ' earned');
+    $('again').textContent = 'Shake again';
+    this.tab = 'goals';
+    this.show();
+  }
+
+  private show(): void {
+    this.draw();
+    $('hub').hidden = false;
+    $('list').scrollTop = 0;
+  }
+
+  private draw(): void {
+    for (const button of document.querySelectorAll<HTMLButtonElement>('[data-tab]')) {
+      button.setAttribute('aria-selected', String(button.dataset.tab === this.tab));
+    }
+    $('flakes').replaceChildren(flakes(this.profile.flakes));
+    $('next').textContent = this.nextUp();
+    const rows = this.tab === 'goals' ? this.goalRows() : this.tab === 'perks' ? this.perkRows() : this.globeRows();
+    $('list').replaceChildren(...rows);
+  }
+
+  /** One line on the nearest thing worth playing for. */
+  private nextUp(): string {
+    const p = this.profile;
+    const world = WORLD_IDS.find((id) => !p.owned.includes(id));
+    if (world) {
+      const short = WORLDS[world].cost - p.flakes;
+      return short > 0 ? `${num(short)} more snowflakes to unlock ${WORLDS[world].name}` : `You can unlock ${WORLDS[world].name} now!`;
+    }
+    const perk = PERK_IDS.filter((id) => perkCost(p, id) !== undefined).sort((a, b) => perkCost(p, a)! - perkCost(p, b)!)[0];
+    if (!perk) return '';
+    const short = perkCost(p, perk)! - p.flakes;
+    return short > 0 ? `${num(short)} more snowflakes for ${PERKS[perk].name}` : `You can afford ${PERKS[perk].name}`;
+  }
+
+  private button(label: Child, onClick: () => void, enabled = true): HTMLButtonElement {
+    const b = el('button', '', label) as HTMLButtonElement;
+    b.type = 'button';
+    b.disabled = !enabled;
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  private goalRows(): HTMLElement[] {
+    const p = this.profile;
+    const day = this.actions.today();
+    const { world } = dailyGlobe(day);
+    const streak = streakToday(p, day);
+    const paid = p.daily.day === day && p.daily.paid;
+    const best = p.daily.day === day && p.daily.best > 0 ? ` Your best today: ${num(p.daily.best)}.` : '';
+    const about = paid
+      ? `Done today. Streak: ${streak} ${streak === 1 ? 'day' : 'days'}. New globe tomorrow.`
+      : `Same for everyone, no upgrades. Reach wave ${DAILY_WAVE} for ${dailyReward(streak)} snowflakes${streak > 1 ? ` and day ${streak} of your streak` : ''}.`;
+    const today = el('div', 'row today',
+      el('div', '', `Daily globe: ${WORLDS[world].name}`, el('small', '', about + best)),
+      this.button(paid ? 'Again' : 'Play', () => this.actions.playDaily()));
+    const done = (this.payout?.goals ?? []).filter((g) => g.done);
+    return [today, ...[...done, ...activeGoals(p, this.run)].map((g) => this.goalRow(g))];
+  }
+
+  private goalRow(g: GoalView): HTMLElement {
+    const fill = el('i');
+    fill.style.width = `${(100 * g.now) / g.target}%`;
+    return el('div', g.done ? 'row done' : 'row',
+      el('div', '', g.text, el('small', '', g.done ? 'Done!' : `${num(g.now)} of ${num(g.target)}`), el('div', 'meter', fill)),
+      el('div', '', flakes(g.reward, '+')));
+  }
+
+  private perkRows(): HTMLElement[] {
+    return PERK_IDS.map((id) => {
+      const perk = PERKS[id];
+      const cost = perkCost(this.profile, id);
+      const have = this.profile.perks[id] ?? 0;
+      return el('div', 'row',
+        el('div', '', perk.name, el('small', '', `${perk.text} Level ${have} of ${perk.costs.length}.`)),
+        cost === undefined
+          ? this.button('Full', () => {}, false)
+          : this.button(flakes(cost), () => {
+            if (buyPerk(this.profile, id)) this.purchased();
+          }, cost <= this.profile.flakes));
+    });
+  }
+
+  private globeRows(): HTMLElement[] {
+    const p = this.profile;
+    return WORLD_IDS.map((id) => {
+      const w = WORLDS[id];
+      const ball = el('div', 'ball');
+      ball.style.background = `linear-gradient(${w.look.sky.join(',')} 68%, ${w.look.ground} 68%)`;
+      const owned = p.owned.includes(id);
+      const best = p.best[id] ? ` Best ${num(p.best[id])}.` : '';
+      const pay = w.pay > 1 ? ` Pays ×${w.pay}.` : '';
+      return el('div', 'row art', ball,
+        el('div', '', w.name, el('small', '', w.text + pay + best)),
+        owned
+          ? this.button('Play', () => this.actions.play(id))
+          : this.button(flakes(w.cost), () => {
+            if (buyWorld(p, id)) this.purchased();
+          }, w.cost <= p.flakes));
+    });
+  }
+
+  private purchased(): void {
+    this.actions.bought();
+    this.draw();
+  }
+}

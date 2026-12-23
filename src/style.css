@@ -30,6 +30,10 @@ body {
 #stage.held {
   cursor: grabbing;
 }
+body:has(#hub:not([hidden])) #hud,
+body:has(#hub:not([hidden])) #hint {
+  visibility: hidden;
+}
 #hud {
   position: fixed;
   inset: 0;
@@ -69,12 +73,13 @@ button:focus-visible {
   outline: 4px solid #ffd84d;
   outline-offset: 3px;
 }
-#mute {
+#mute,
+#menu {
   width: 44px;
   height: 44px;
   padding: 9px;
   border-radius: 50%;
-  background: #651a35;
+  background: rgb(40 8 30 / 45%);
   pointer-events: auto;
 }
 svg {
@@ -116,7 +121,7 @@ svg {
   align-items: center;
   justify-content: center;
   padding: 16px;
-  background: rgb(72 14 38 / 78%);
+  background: rgb(52 10 32 / 86%);
   text-align: center;
   animation: appear 0.2s;
 }
@@ -164,24 +169,171 @@ p {
   font-size: 15px;
   font-weight: 500;
 }
+#reroll {
+  margin-top: 22px;
+  padding: 10px 22px;
+  border-radius: 99px;
+  background: #7d2347;
+}
+#toast {
+  position: fixed;
+  top: max(16px, env(safe-area-inset-top));
+  left: 50%;
+  translate: -50% -90px;
+  max-width: 60vw;
+  padding: 9px 20px;
+  border-radius: 20px;
+  background: #ffd84d;
+  color: #4c1029;
+  text-align: center;
+  pointer-events: none;
+  transition: translate 0.3s;
+}
+#toast.on {
+  translate: -50% 0;
+}
+#hub {
+  flex-direction: row;
+  gap: clamp(18px, 4vw, 56px);
+}
+#result {
+  flex: 0 1 300px;
+}
 #final {
-  margin-top: 10px;
-  font-size: clamp(56px, 15vmin, 104px);
+  margin-top: 6px;
+  font-size: clamp(44px, 12vmin, 84px);
   line-height: 1;
   color: #ffd84d;
 }
-#again {
-  margin-top: 22px;
-  padding: 15px 36px;
+#earned {
+  margin-top: 8px;
+  font-size: 20px;
+}
+#next {
+  margin-top: 16px;
+}
+.flake {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-right: 0.25em;
+  vertical-align: -0.12em;
+  color: #9fe3f5;
+}
+.row .flake {
+  color: #2f86a6;
+}
+.big {
+  margin-top: 14px;
+  padding: 13px 34px;
   border-radius: 99px;
   background: #ffd84d;
   color: #4c1029;
   font-size: 22px;
   box-shadow: 0 6px 0 #c99713;
 }
-#again:active {
+.big:active {
   translate: 0 4px;
   box-shadow: 0 2px 0 #c99713;
+}
+#shop {
+  flex: 0 1 480px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  max-height: min(100%, 560px);
+}
+#bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+#bar [role='tab'] {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 99px;
+  background: none;
+  color: #ffd9c9;
+}
+#bar [aria-selected='true'] {
+  background: #fff6ea;
+  color: #4c1029;
+}
+#flakes {
+  font-size: 20px;
+  white-space: nowrap;
+}
+#list {
+  display: grid;
+  gap: 8px;
+  overflow-y: auto;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+  border-radius: 14px;
+}
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: #fff6ea;
+  color: #4c1029;
+  text-align: left;
+}
+.row.art {
+  grid-template-columns: 46px minmax(0, 1fr) auto;
+}
+.row.today {
+  background: #ffd84d;
+}
+.row.done {
+  background: #c9efc4;
+}
+.row small {
+  display: block;
+  font-size: 14px;
+  font-weight: 500;
+}
+.row button {
+  min-width: 84px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 99px;
+  background: #d22f5a;
+  color: #fff;
+}
+.row button:disabled {
+  background: #eadccd;
+  color: #7a5a5f;
+  cursor: default;
+}
+.row button .flake {
+  color: inherit;
+}
+.meter {
+  height: 8px;
+  margin-top: 6px;
+  border-radius: 8px;
+  background: #ead3c1;
+  overflow: hidden;
+}
+.meter i {
+  display: block;
+  height: 100%;
+  border-radius: 8px;
+  background: #d22f5a;
+}
+.done .meter i {
+  background: #2f8f4a;
+}
+.ball {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
 }
 @media (max-width: 560px) {
   #cards {
@@ -198,6 +350,31 @@ p {
   }
   .card svg {
     grid-row: span 2;
+  }
+}
+@media (max-width: 680px) {
+  #hub {
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 16px;
+    padding-top: max(16px, env(safe-area-inset-top));
+  }
+  #result {
+    flex: none;
+  }
+  #shop {
+    flex: 0 1 auto;
+    width: 100%;
+    min-height: 0;
+  }
+}
+@media (max-height: 520px) {
+  p {
+    margin-top: 3px;
+    font-size: 14px;
+  }
+  .row {
+    padding-block: 7px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

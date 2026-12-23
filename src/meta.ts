@@ -1,0 +1,206 @@
+import type { MonsterKind } from './config';
+import { WORLDS, WORLD_IDS, type WorldId } from './worlds';
+
+/** Everything that outlives a run. Pure data and functions, so storage can change later. */
+
+export type PerkId = 'bricks' | 'hands' | 'calm' | 'luck' | 'reroll' | 'gift';
+
+export const PERKS: Record<PerkId, { name: string; text: string; costs: number[] }> = {
+  bricks: { name: 'Better bricks', text: 'Houses are 10% tougher.', costs: [25, 60, 120, 220, 350] },
+  hands: { name: 'Strong hands', text: 'Slams hurt 6% more.', costs: [30, 70, 140, 250, 400] },
+  calm: { name: 'Steady grip', text: 'Shaking strains the village 6% less.', costs: [30, 70, 140, 250, 400] },
+  luck: { name: 'Golden bait', text: 'Golden monsters visit more often.', costs: [50, 150, 300] },
+  reroll: { name: 'Second look', text: 'Swap the three power-ups once more per run.', costs: [60, 180, 360] },
+  gift: { name: 'Head start', text: 'Begin each run with a random power-up.', costs: [250] },
+};
+export const PERK_IDS = Object.keys(PERKS) as PerkId[];
+
+/** What a finished run reports. */
+export interface RunResult {
+  world: WorldId;
+  score: number;
+  wave: number;
+  kills: number;
+  bestCombo: number;
+  byKind: Partial<Record<MonsterKind, number>>;
+  /** Highest wave cleared with all four houses standing. */
+  flawless: number;
+  /** Highest wave reached before the first quake. */
+  calmWave: number;
+  /** Day number if this was the daily globe. */
+  daily?: number;
+}
+
+interface GoalKind {
+  text: (n: number) => string;
+  target: (level: number) => number;
+  /** Totals add up over runs. The rest must be done in a single run. */
+  total?: boolean;
+  value: (r: RunResult) => number;
+}
+
+const GOALS = {
+  squash: { text: (n) => `Squash ${n} monsters in one run`, target: (l) => 10 + 15 * l, value: (r) => r.kills },
+  combo: { text: (n) => `Land a ×${n} combo`, target: (l) => 3 + l, value: (r) => r.bestCombo },
+  wave: { text: (n) => `Reach wave ${n}`, target: (l) => 4 + 2 * l, value: (r) => r.wave },
+  flawless: { text: (n) => `Clear wave ${n} with every house standing`, target: (l) => 3 + 2 * l, value: (r) => r.flawless },
+  total: { text: (n) => `Squash ${n} monsters in total`, target: (l) => 60 * (l + 1), total: true, value: (r) => r.kills },
+  gold: { text: (n) => (n === 1 ? 'Squash a golden monster' : `Squash ${n} golden monsters`), target: (l) => 1 + l, total: true, value: (r) => r.byKind.gold ?? 0 },
+  calm: { text: (n) => `Reach wave ${n} without a quake`, target: (l) => 5 + 2 * l, value: (r) => r.calmWave },
+  bats: { text: (n) => `Swat ${n} bats`, target: (l) => 15 * (l + 1), total: true, value: (r) => r.byKind.bat ?? 0 },
+  bombs: { text: (n) => `Set off ${n} bombs`, target: (l) => 6 * (l + 1), total: true, value: (r) => r.byKind.bomb ?? 0 },
+  brutes: { text: (n) => `Squash ${n} brutes`, target: (l) => 3 * (l + 1), total: true, value: (r) => r.byKind.brute ?? 0 },
+} satisfies Record<string, GoalKind>;
+export type GoalId = keyof typeof GOALS;
+const GOAL_IDS = Object.keys(GOALS) as GoalId[];
+const goalKind = (id: GoalId): GoalKind => GOALS[id];
+
+export interface Profile {
+  version: 1;
+  flakes: number;
+  runs: number;
+  world: WorldId;
+  owned: WorldId[];
+  best: Partial<Record<WorldId, number>>;
+  perks: Partial<Record<PerkId, number>>;
+  /** The first three are active. A finished goal goes to the back, one level harder. */
+  goals: { id: GoalId; level: number; progress: number }[];
+  daily: { day: number; best: number; paid: boolean; streak: number };
+}
+
+export function newProfile(): Profile {
+  return {
+    version: 1, flakes: 0, runs: 0, world: 'village', owned: ['village'], best: {}, perks: {},
+    goals: GOAL_IDS.map((id) => ({ id, level: 0, progress: 0 })),
+    daily: { day: 0, best: 0, paid: false, streak: 0 },
+  };
+}
+
+const whole = (v: unknown, max = 1e9): number =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(0, Math.floor(v))) : 0;
+
+/** Reads a saved profile, keeping whatever is valid and filling in the rest. */
+export function loadProfile(text: string | null): Profile {
+  const p = newProfile();
+  let raw: Partial<Profile> | null = null;
+  try {
+    raw = JSON.parse(text ?? 'null') as Partial<Profile> | null;
+  } catch {
+    return p;
+  }
+  if (!raw || typeof raw !== 'object') return p;
+  p.flakes = whole(raw.flakes);
+  p.runs = whole(raw.runs);
+  if (Array.isArray(raw.owned)) p.owned = WORLD_IDS.filter((id) => id === 'village' || raw.owned!.includes(id));
+  if (raw.world && p.owned.includes(raw.world)) p.world = raw.world;
+  for (const id of WORLD_IDS) if (whole(raw.best?.[id])) p.best[id] = whole(raw.best?.[id]);
+  for (const id of PERK_IDS) if (whole(raw.perks?.[id])) p.perks[id] = whole(raw.perks?.[id], PERKS[id].costs.length);
+  if (Array.isArray(raw.goals)) {
+    const seen = new Set<GoalId>();
+    const kept: Profile['goals'] = [];
+    for (const g of raw.goals) {
+      if (!g || !GOAL_IDS.includes(g.id) || seen.has(g.id)) continue;
+      seen.add(g.id);
+      kept.push({ id: g.id, level: whole(g.level, 999), progress: whole(g.progress) });
+    }
+    p.goals = [...kept, ...p.goals.filter((g) => !seen.has(g.id))];
+  }
+  const d = raw.daily;
+  if (d && typeof d === 'object') p.daily = { day: whole(d.day), best: whole(d.best), paid: d.paid === true, streak: whole(d.streak) };
+  return p;
+}
+
+export interface GoalView { text: string; now: number; target: number; reward: number; done: boolean }
+
+/** The three active goals, counting a run that is still going or has just ended. */
+export function activeGoals(p: Profile, run?: RunResult): GoalView[] {
+  return p.goals.slice(0, 3).map((g) => {
+    const kind = goalKind(g.id);
+    const target = kind.target(g.level);
+    const value = run ? kind.value(run) : 0;
+    const now = Math.min(target, kind.total ? g.progress + value : value);
+    return { text: kind.text(target), now, target, reward: Math.min(100, 20 + 10 * g.level), done: now >= target };
+  });
+}
+
+export const dayOf = (ms: number): number => Math.floor(ms / 86_400_000);
+
+/** One globe a day, the same for every player, with no permanent upgrades. */
+export function dailyGlobe(day: number): { seed: number; world: WorldId } {
+  return { seed: Math.imul(day, 2654435761) >>> 0, world: WORLD_IDS[day % WORLD_IDS.length]! };
+}
+
+export const DAILY_WAVE = 3;
+export const dailyReward = (streak: number): number => 40 + 10 * Math.min(6, Math.max(0, streak - 1));
+
+/** The streak a player would have after finishing today's globe. */
+export function streakToday(p: Profile, day: number): number {
+  if (p.daily.day === day && p.daily.paid) return p.daily.streak;
+  // Yesterday's streak carries on. An unpaid try today keeps the streak it started with.
+  if (p.daily.day === day) return p.daily.streak + 1;
+  return p.daily.day === day - 1 && p.daily.paid ? p.daily.streak + 1 : 1;
+}
+
+export interface Payout {
+  run: number;
+  goals: GoalView[];
+  daily: number;
+  total: number;
+  record: boolean;
+}
+
+/** Banks a finished run: snowflakes, goals, bests and the daily globe. */
+export function finishRun(p: Profile, r: RunResult): Payout {
+  const goals = activeGoals(p, r);
+  const run = Math.round((r.kills * 0.5 + (r.wave - 1) * 2 + (r.byKind.gold ?? 0) * 12) * WORLDS[r.world].pay);
+
+  const still: Profile['goals'] = [];
+  const finished: Profile['goals'] = [];
+  p.goals.slice(0, 3).forEach((g, i) => {
+    if (goals[i]!.done) finished.push({ id: g.id, level: g.level + 1, progress: 0 });
+    else still.push({ ...g, progress: goalKind(g.id).total ? goals[i]!.now : 0 });
+  });
+  const waiting = p.goals.slice(3);
+  p.goals = [...still, ...waiting, ...finished];
+
+  let daily = 0;
+  let record: boolean;
+  if (r.daily !== undefined) {
+    const streak = streakToday(p, r.daily);
+    if (p.daily.day !== r.daily) p.daily = { day: r.daily, best: 0, paid: false, streak: streak - 1 };
+    record = r.score > p.daily.best;
+    p.daily.best = Math.max(p.daily.best, r.score);
+    if (!p.daily.paid && r.wave >= DAILY_WAVE) {
+      p.daily.paid = true;
+      p.daily.streak = streak;
+      daily = dailyReward(streak);
+    }
+  } else {
+    record = r.score > (p.best[r.world] ?? 0);
+    if (record) p.best[r.world] = r.score;
+  }
+
+  const total = run + daily + goals.reduce((sum, g) => sum + (g.done ? g.reward : 0), 0);
+  p.flakes += total;
+  p.runs += 1;
+  return { run, goals, daily, total, record };
+}
+
+export function perkCost(p: Profile, id: PerkId): number | undefined {
+  return PERKS[id].costs[p.perks[id] ?? 0];
+}
+
+export function buyPerk(p: Profile, id: PerkId): boolean {
+  const cost = perkCost(p, id);
+  if (cost === undefined || cost > p.flakes) return false;
+  p.flakes -= cost;
+  p.perks[id] = (p.perks[id] ?? 0) + 1;
+  return true;
+}
+
+export function buyWorld(p: Profile, id: WorldId): boolean {
+  if (p.owned.includes(id) || WORLDS[id].cost > p.flakes) return false;
+  p.flakes -= WORLDS[id].cost;
+  p.owned.push(id);
+  return true;
+}

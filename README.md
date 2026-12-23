@@ -3,6 +3,13 @@
 A browser game for CrazyGames. Monsters invade a tiny village inside a snow globe. Drag to shake the
 globe and slam them into the glass, without shaking so hard that the village breaks.
 
+## Why players come back
+
+- Every run earns snowflakes for permanent upgrades and three more globes, each with its own rules
+- Three goals are always open, and each one returns harder once finished
+- A daily globe, the same for everyone, pays more on a longer streak
+- Golden monsters turn up now and then and escape if you are slow
+
 ## Run it
 
 ```
@@ -17,14 +24,16 @@ Node.js is only used for these tools. Players download plain static files.
 ## Controls
 
 - Mouse or touch: drag anywhere
-- Keyboard: arrow keys or WASD to shake, 1 to 3 to pick an upgrade, Space or R to restart, M to mute
+- Keyboard: arrow keys or WASD to shake, 1 to 3 to pick an upgrade, Space or R to restart, M to mute, Escape for the menu
 
 ## Layout
 
 - `src/sim.ts`: the whole game with no drawing or sound, in fixed 120 Hz steps from a seed
 - `src/config.ts`, `src/upgrades.ts`: numbers to tune
+- `src/meta.ts`, `src/worlds.ts`: snowflakes, goals, the daily globe, saves and the four globes
+- `src/hub.ts`: the screen between runs
 - `src/render.ts`, `src/audio.ts`: canvas drawing and synthesised sound
 - `src/main.ts`: input, menus and the frame loop
 - `test/bots.ts`: simple automatic players that the balance tests use
 
-Not built yet: lasting unlocks, daily challenge, CrazyGames SDK.
+Not built yet: the CrazyGames SDK. Progress is saved in the browser until then.

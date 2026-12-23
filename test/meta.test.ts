@@ -1,0 +1,115 @@
+import { describe, expect, it } from 'vitest';
+import { STEP } from '../src/config';
+import {
+  activeGoals, buyPerk, buyWorld, dailyGlobe, dailyReward, finishRun, loadProfile, newProfile, type RunResult,
+} from '../src/meta';
+import { Sim } from '../src/sim';
+import { WORLD_IDS } from '../src/worlds';
+import { careful, idle, play } from './bots';
+
+const result = (over: Partial<RunResult> = {}): RunResult => ({
+  world: 'village', score: 100, wave: 3, kills: 8, bestCombo: 2, byKind: {}, flawless: 0, calmWave: 1, ...over,
+});
+
+describe('goals', () => {
+  it('pays a finished goal once and brings in a new one', () => {
+    const p = newProfile();
+    const before = activeGoals(p).map((g) => g.text);
+    const pay = finishRun(p, result({ kills: 12 }));
+    expect(pay.goals.filter((g) => g.done).map((g) => g.text)).toEqual(['Squash 10 monsters in one run']);
+    expect(p.flakes).toBe(pay.total);
+    expect(pay.total).toBe(pay.run + 20);
+    const after = activeGoals(p).map((g) => g.text);
+    expect(after).toHaveLength(3);
+    expect(after).not.toContain(before[0]);
+  });
+
+  it('adds up totals over runs but not single-run goals', () => {
+    const p = newProfile();
+    p.goals = [{ id: 'total', level: 0, progress: 0 }, { id: 'squash', level: 0, progress: 0 }, ...p.goals.slice(6)];
+    finishRun(p, result({ kills: 8 }));
+    finishRun(p, result({ kills: 8 }));
+    expect(activeGoals(p).slice(0, 2).map((g) => g.now)).toEqual([16, 0]);
+  });
+});
+
+describe('daily globe', () => {
+  it('is the same for everyone on a day and rotates through the worlds', () => {
+    expect(dailyGlobe(20000)).toEqual(dailyGlobe(20000));
+    expect(new Set([0, 1, 2, 3].map((d) => dailyGlobe(20000 + d).world)).size).toBe(4);
+    const a = new Sim(dailyGlobe(20000).seed, { world: dailyGlobe(20000).world, daily: 20000 });
+    const b = new Sim(dailyGlobe(20000).seed, { world: dailyGlobe(20000).world, daily: 20000 });
+    play(a, careful, 60);
+    play(b, careful, 60);
+    expect(a.score).toBe(b.score);
+  });
+
+  it('pays once a day, grows the streak, and starts over after a missed day', () => {
+    const p = newProfile();
+    const day = (d: number, wave = 3) => finishRun(p, result({ daily: d, wave })).daily;
+    expect(day(100, 1)).toBe(0);
+    expect(day(100)).toBe(dailyReward(1));
+    expect(day(100)).toBe(0);
+    expect(day(101)).toBe(dailyReward(2));
+    expect(p.daily.streak).toBe(2);
+    expect(day(103)).toBe(dailyReward(1));
+    expect(p.daily.streak).toBe(1);
+    expect(p.best.village).toBeUndefined();
+  });
+});
+
+describe('spending and saving', () => {
+  it('never spends more than the player has', () => {
+    const p = newProfile();
+    expect(buyPerk(p, 'bricks') || buyWorld(p, 'moon')).toBe(false);
+    p.flakes = 130;
+    expect(buyWorld(p, 'moon')).toBe(true);
+    expect(buyWorld(p, 'moon')).toBe(false);
+    expect(p.flakes).toBe(10);
+  });
+
+  it('survives a round trip and ignores damaged saves', () => {
+    const p = newProfile();
+    p.flakes = 500;
+    buyWorld(p, 'reef');
+    buyPerk(p, 'hands');
+    finishRun(p, result({ daily: 5 }));
+    expect(loadProfile(JSON.stringify(p))).toEqual(p);
+    for (const bad of [null, '', '{', '7', '{"flakes":"lots","goals":[null,{"id":"x"}],"owned":["mars"],"world":"mars"}']) {
+      expect(loadProfile(bad)).toEqual(newProfile());
+    }
+  });
+});
+
+describe('runs with extras', () => {
+  it('ends an idle run in every world, golden monsters included', () => {
+    for (const world of WORLD_IDS) {
+      const sim = new Sim(5, { world });
+      play(sim, idle, 200);
+      expect(sim.phase).toBe('over');
+      expect(new Sim(5, { world }).worldId).toBe(world);
+    }
+  });
+
+  it('lets a golden monster escape without holding up the wave', () => {
+    const sim = new Sim(1);
+    const gold = sim.spawn('gold');
+    for (let t = 0; t < 10; t += STEP) sim.step();
+    expect(sim.monsters).not.toContain(gold);
+    expect(sim.byKind.gold).toBeUndefined();
+  });
+
+  it('gives a head start and limited swaps', () => {
+    const sim = new Sim(1, { perks: { gift: 1, reroll: 1, bricks: 2 } });
+    expect(sim.upgrades.size).toBe(1);
+    expect(sim.houses[0]!.hp).toBeCloseTo(120);
+    expect(sim.reroll()).toBe(false);
+    for (let t = 0; sim.phase === 'playing' && t < 120; t += STEP) {
+      careful(sim, t);
+      sim.step();
+    }
+    expect(sim.reroll()).toBe(true);
+    expect(sim.choices).toHaveLength(3);
+    expect(sim.reroll()).toBe(false);
+  });
+});

@@ -1,10 +1,15 @@
 import { Sound } from './audio';
 import { STEP } from './config';
+import { Hub } from './hub';
+import { activeGoals, dailyGlobe, dayOf, finishRun, loadProfile } from './meta';
 import { Renderer } from './render';
 import { Sim, type GameEvent } from './sim';
 import { UPGRADES } from './upgrades';
+import type { WorldId } from './worlds';
 
-const BEST_KEY = 'shakedown.best';
+const PROFILE_KEY = 'shakedown.profile';
+/** Used by the first prototype, before there were profiles. */
+const OLD_BEST_KEY = 'shakedown.best';
 const MUTE_KEY = 'shakedown.muted';
 /** Dragging moves the globe a little further than the pointer, so small wrists work too. */
 const REACH = 1.25;
@@ -33,22 +38,106 @@ const store = {
 };
 
 const newSeed = () => Math.floor(Math.random() * 2 ** 32);
-let sim = new Sim(newSeed());
-let best = Number(store.get(BEST_KEY)) || 0;
-let slowFor = 0;
-let everKilled = best > 0;
+const today = () => dayOf(Date.now());
 
-function showBest(): void {
-  $('best').textContent = best > 0 ? `Best ${best.toLocaleString('en')}` : '';
+const profile = loadProfile(store.get(PROFILE_KEY));
+if (!store.get(PROFILE_KEY)) {
+  const old = Math.floor(Number(store.get(OLD_BEST_KEY)));
+  if (old > 0) profile.best.village = old;
+}
+const save = () => store.set(PROFILE_KEY, JSON.stringify(profile));
+
+let sim = newRun();
+let paused = false;
+let slowFor = 0;
+let everKilled = profile.runs > 0;
+/** Goals already announced during this run. */
+let announced = new Set<string>();
+
+function newRun(daily?: number): Sim {
+  if (daily !== undefined) {
+    const globe = dailyGlobe(daily);
+    return new Sim(globe.seed, { world: globe.world, daily });
+  }
+  return new Sim(newSeed(), { world: profile.world, perks: profile.perks });
 }
 
-function restart(): void {
-  sim = new Sim(newSeed());
+function showBest(): void {
+  const best = sim.daily !== undefined
+    ? (profile.daily.day === sim.daily ? profile.daily.best : 0)
+    : (profile.best[sim.worldId] ?? 0);
+  const label = sim.daily !== undefined ? "Today's best" : 'Best';
+  $('best').textContent = best > 0 ? `${label} ${best.toLocaleString('en')}` : '';
+}
+
+/** Leaving a run early still banks what it earned. */
+function bankUnfinished(): void {
+  if (sim.phase === 'over' || sim.kills === 0) return;
+  finishRun(profile, sim.result());
+  save();
+}
+
+function start(daily?: number): void {
+  sim = newRun(daily);
   renderer.clear();
   drag = undefined;
   keys.clear();
-  $('over').hidden = true;
+  announced = new Set();
+  paused = false;
   $('choose').hidden = true;
+  hub.close();
+  showBest();
+}
+
+const hub = new Hub(profile, {
+  today,
+  play(world: WorldId) {
+    bankUnfinished();
+    profile.world = world;
+    save();
+    start();
+  },
+  playDaily() {
+    bankUnfinished();
+    start(today());
+  },
+  primary: again,
+  bought() {
+    sound.chime();
+    save();
+  },
+});
+
+/** The big button on the hub: resume a paused run, or repeat the kind just played. */
+function again(): void {
+  if (sim.phase !== 'over') {
+    paused = false;
+    hub.close();
+  } else start(sim.daily === undefined ? undefined : today());
+}
+
+function pause(): void {
+  if (hub.open || sim.phase === 'over') return;
+  paused = true;
+  sim.aim(0, 0);
+  hub.showPaused(sim.result());
+}
+
+let toastTimer = 0;
+function toast(text: string): void {
+  $('toast').textContent = text;
+  $('toast').classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => $('toast').classList.remove('on'), 2200);
+}
+
+function announceGoals(): void {
+  for (const goal of activeGoals(profile, sim.result())) {
+    if (!goal.done || announced.has(goal.text)) continue;
+    announced.add(goal.text);
+    toast(`Goal done: ${goal.text}`);
+    sound.chime();
+  }
 }
 
 function showChoices(): void {
@@ -66,6 +155,9 @@ function showChoices(): void {
     return card;
   });
   $('cards').replaceChildren(...cards);
+  $('reroll').hidden = sim.rerolls === 0;
+  $('reroll').textContent = `Swap these (${sim.rerolls} left)`;
+  if (!$('choose').hidden) return;
   // A short beat first, so a shake in progress is not cut off or turned into a pick.
   setTimeout(() => {
     if (sim.phase === 'choosing' && sim.wave === wave) $('choose').hidden = false;
@@ -73,23 +165,18 @@ function showChoices(): void {
 }
 
 function pick(index: number): void {
-  if ($('choose').hidden) return;
+  if ($('choose').hidden || hub.open) return;
   if (sim.choose(index)) $('choose').hidden = true;
 }
 
 function showGameOver(): void {
-  const record = sim.score > best;
-  if (record) {
-    best = sim.score;
-    store.set(BEST_KEY, String(best));
-    showBest();
-  }
-  $('final').textContent = sim.score.toLocaleString('en');
-  $('final-best').textContent = record ? 'New best score!' : `Best ${best.toLocaleString('en')}`;
-  $('final-stats').textContent = `Wave ${sim.wave}, ${sim.kills} squashed, best combo ×${sim.bestCombo}`;
+  const result = sim.result();
+  const payout = finishRun(profile, result);
+  save();
+  showBest();
   const finished = sim;
   setTimeout(() => {
-    if (sim === finished) $('over').hidden = false;
+    if (sim === finished) hub.showResult(result, payout);
   }, 700);
 }
 
@@ -98,10 +185,15 @@ function handle(e: GameEvent): void {
   sound.play(e);
   if (e.type === 'kill') {
     everKilled = true;
+    announceGoals();
     if (e.combo >= 3 || e.kind === 'brute') slowFor = 0.07;
   }
   if (e.type === 'blast') slowFor = 0.1;
-  if (e.type === 'waveClear') showChoices();
+  if (e.type === 'waveStart') announceGoals();
+  if (e.type === 'waveClear') {
+    announceGoals();
+    showChoices();
+  }
   if (e.type === 'gameOver') showGameOver();
 }
 
@@ -153,9 +245,13 @@ window.addEventListener('keydown', (e) => {
     aimByKeys();
   } else if (/^Digit[1-3]$/.test(e.code)) pick(Number(e.code[5]) - 1);
   else if (e.code === 'KeyM' && !e.repeat) toggleMute();
-  else if ((e.code === 'Space' || e.code === 'KeyR') && !$('over').hidden) {
+  else if ((e.code === 'Space' || e.code === 'KeyR') && hub.open) {
+    if (e.target instanceof HTMLButtonElement && e.code === 'Space') return;
     e.preventDefault();
-    restart();
+    again();
+  } else if (e.code === 'Escape') {
+    if (hub.open && sim.phase !== 'over') again();
+    else pause();
   }
 });
 window.addEventListener('keyup', (e) => {
@@ -181,7 +277,14 @@ $('mute').addEventListener('click', () => {
   toggleMute();
   $('mute').blur();
 });
-$('again').addEventListener('click', restart);
+$('menu').addEventListener('click', () => {
+  sound.unlock();
+  $('menu').blur();
+  pause();
+});
+$('reroll').addEventListener('click', () => {
+  if (sim.reroll()) showChoices();
+});
 window.addEventListener('resize', () => renderer.resize());
 
 // Fixed steps keep the physics identical on 60 Hz and 165 Hz screens.
@@ -194,15 +297,15 @@ function frame(now: number): void {
   last = now;
   slowFor = Math.max(0, slowFor - real);
   const dt = slowFor > 0 ? real * 0.15 : real;
-  owed += dt;
+  if (!paused) owed += dt;
   while (owed >= STEP) {
     owed -= STEP;
     sim.step();
     for (const e of sim.takeEvents()) handle(e);
   }
-  renderer.draw(sim, dt);
+  renderer.draw(sim, paused ? 0 : dt);
   $('score').textContent = sim.score.toLocaleString('en');
-  $('wave').textContent = `Wave ${sim.wave}`;
+  $('wave').textContent = sim.daily === undefined ? `Wave ${sim.wave}` : `Daily, wave ${sim.wave}`;
   $('hint').style.opacity = everKilled ? '0' : '1';
 }
 

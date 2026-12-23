@@ -46,6 +46,7 @@ export class Sound {
       case 'kill': {
         const note = 392 * Math.pow(2, Math.min(14, e.combo - 1) / 7);
         this.hiss(0.09, 900, 0.35);
+        if (e.kind === 'gold') this.chime();
         this.tone(note, note * 1.5, 0.16, 0.24, 'triangle');
         break;
       }
@@ -73,10 +74,19 @@ export class Sound {
       case 'gameOver':
         [392, 330, 262, 196].forEach((f, i) => this.tone(f, f * 0.97, 0.4, 0.25, 'triangle', i * 0.18));
         break;
+      case 'escaped':
+        this.tone(700, 260, 0.3, 0.16, 'triangle');
+        break;
       case 'waveStart':
         this.tone(330, 494, 0.22, 0.14, 'triangle');
         break;
     }
+  }
+
+  /** A rising chime for finished goals and purchases. */
+  chime(): void {
+    if (this.ctx?.state !== 'running') return;
+    [784, 988, 1319].forEach((f, i) => this.tone(f, f, 0.25, 0.2, 'triangle', i * 0.07));
   }
 
   private envelope(at: number, length: number, volume: number): GainNode {
