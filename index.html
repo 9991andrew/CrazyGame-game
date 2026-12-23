@@ -49,7 +49,11 @@
         <button id="help-open" type="button">How to play and settings</button>
       </div>
     </div>
-    <div id="hint">Drag in big, sharp swings to shake it</div>
+    <div id="coach" aria-hidden="true" hidden>
+      <svg id="coach-arrows" viewBox="0 0 240 40"><path d="M26 20H214M44 4 26 20l18 16M196 4l18 16-18 16" /></svg>
+      <svg id="coach-hand" viewBox="0 0 48 56"><path d="M17 31V8a5 5 0 0 1 10 0v16l12 3c4 1 6 4 5 8l-3 13c-1 4-4 6-8 6H22c-3 0-5-1-7-4L5 36c-3-5 3-9 7-5z" /></svg>
+    </div>
+    <div id="hint" role="status"></div>
     <div id="choose" class="panel" hidden>
       <h1 id="choose-title"></h1>
       <p>Pick one to keep for this run</p>

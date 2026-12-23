@@ -82,6 +82,18 @@ describe('rules', () => {
   });
 });
 
+describe('first run', () => {
+  it('keeps the village safe until the first squash, and not after', () => {
+    const sim = new Sim(1, { lesson: true });
+    play(sim, idle, 60);
+    expect(sim.phase).toBe('playing');
+    expect(sim.houses.every((h) => h.hp === HOUSE_HP)).toBe(true);
+    sim.kills = 1;
+    play(sim, idle, 60);
+    expect(sim.phase).toBe('over');
+  });
+});
+
 describe('bosses and new monsters', () => {
   const toWave = (sim: Sim, wave: number) => {
     for (let t = 0; sim.wave < wave && t < 300; t += STEP) {

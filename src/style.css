@@ -113,6 +113,40 @@ svg {
   pointer-events: none;
   transition: opacity 0.3s;
 }
+#hint:empty {
+  display: none;
+}
+#coach {
+  position: fixed;
+  left: 50%;
+  top: 34%;
+  width: 240px;
+  translate: -50% 0;
+  pointer-events: none;
+}
+#coach-arrows {
+  height: 40px;
+  color: #fff;
+  stroke-width: 9;
+  filter: drop-shadow(0 3px 0 #4c1029);
+}
+#coach-hand {
+  width: 62px;
+  height: 72px;
+  margin: 2px auto 0;
+  color: #4c1029;
+  fill: #fff;
+  stroke-width: 3.5;
+  animation: swing 0.42s ease-in-out infinite alternate;
+}
+@keyframes swing {
+  from {
+    transform: translateX(-88px) rotate(-14deg);
+  }
+  to {
+    transform: translateX(88px) rotate(14deg);
+  }
+}
 .panel {
   position: fixed;
   inset: 0;
@@ -507,9 +541,9 @@ p {
 body[data-screen='boot'] > * {
   visibility: hidden;
 }
-body[data-screen='home'] :is(#score, #best, #wave, #menu, #storm, #hint),
+body[data-screen='home'] :is(#score, #best, #wave, #menu, #storm, #hint, #coach),
 body[data-screen='run'] #home,
-body:has(.panel:not([hidden])) :is(#home, #storm) {
+body:has(.panel:not([hidden])) :is(#home, #storm, #hint, #coach) {
   display: none;
 }
 @keyframes ready {

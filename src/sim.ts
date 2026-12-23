@@ -62,6 +62,8 @@ export type Phase = 'playing' | 'choosing' | 'over';
 export interface RunOptions {
   world?: WorldId;
   perks?: Partial<Record<PerkId, number>>;
+  /** First ever run: the village cannot be hurt until the player squashes something. */
+  lesson?: boolean;
   /** Day number, for the daily globe. */
   daily?: number;
 }
@@ -89,6 +91,7 @@ export class Sim {
   readonly houseMax: number;
   readonly worldId: WorldId;
   readonly daily: number | undefined;
+  readonly lesson: boolean;
   byKind: Partial<Record<MonsterKind, number>> = {};
   flawless = 0;
   quakes = 0;
@@ -116,6 +119,7 @@ export class Sim {
     this.world = WORLDS[this.worldId];
     this.perks = options.perks ?? {};
     this.daily = options.daily;
+    this.lesson = options.lesson ?? false;
     this.rerolls = this.perk('reroll');
     this.houseMax = HOUSE_HP * (1 + this.perk('bricks') * 0.1);
     this.houses = HOUSE_X.map((x) => ({ x, hp: this.houseMax, hurtAgo: 9, safeFor: 0 }));
@@ -672,6 +676,7 @@ export class Sim {
 
   private hurtHouse(h: House, damage: number): void {
     if (h.hp <= 0 || damage <= 0) return;
+    if (this.lesson && this.kills === 0) return;
     h.hp = Math.max(0, h.hp - damage);
     h.hurtAgo = 0;
     const y = GROUND_Y - HOUSE_H;

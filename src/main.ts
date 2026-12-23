@@ -42,7 +42,6 @@ let screen: 'home' | 'run' = 'home';
 let sim = newRun();
 let paused = false;
 let slowFor = 0;
-let everKilled = profile.runs > 0;
 /** Goals already announced during this run. */
 let announced = new Set<string>();
 
@@ -51,7 +50,9 @@ function newRun(daily?: number): Sim {
     const globe = dailyGlobe(daily);
     return new Sim(globe.seed, { world: globe.world, daily });
   }
-  return new Sim(newSeed(), { world: profile.world, perks: profile.perks });
+  return new Sim(newSeed(), {
+    world: profile.world, perks: profile.perks, lesson: screen === 'run' && profile.runs === 0,
+  });
 }
 
 function showBest(): void {
@@ -200,6 +201,38 @@ function toast(text: string): void {
   toastTimer = window.setTimeout(() => $('toast').classList.remove('on'), 2200);
 }
 
+/** What the coach has shown so far. It only speaks up during a player's first few runs. */
+const lessons = { swings: 0, strain: false, storm: false };
+let tipLeft = 0;
+
+function say(text: string, seconds: number): void {
+  if ($('hint').textContent !== text) $('hint').textContent = text;
+  tipLeft = seconds;
+}
+
+/** Teaches by showing: a hand swings until the first squash, then one short tip at a time. */
+function coach(dt: number): void {
+  const learning = sim.lesson && sim.kills === 0 && screen === 'run';
+  const held = drag !== undefined || keys.size > 0;
+  $('coach').hidden = !learning || held;
+  if (screen !== 'run' || paused) return;
+  if (learning) {
+    if (held) lessons.swings += dt;
+    say(lessons.swings > 3 ? 'Harder! Big, fast swings' : 'Grab the globe and swing it!', 0.2);
+    return;
+  }
+  tipLeft -= dt;
+  if (tipLeft <= 0) $('hint').textContent = '';
+  if (profile.runs > 2) return;
+  if (!lessons.strain && sim.strain > 0.5) {
+    lessons.strain = true;
+    say('Easy! Too much shaking cracks the houses', 3);
+  } else if (!lessons.storm && sim.charge >= 1) {
+    lessons.storm = true;
+    say('Storm ready! Tap it or press Space', 5);
+  }
+}
+
 function announceGoals(): void {
   for (const goal of activeGoals(profile, sim.result())) {
     if (!goal.done || announced.has(goal.text)) continue;
@@ -255,7 +288,7 @@ function handle(e: GameEvent): void {
   renderer.onEvent(e);
   sound.play(e);
   if (e.type === 'kill') {
-    everKilled = true;
+    if (sim.lesson && sim.kills === 1) say('Got one! Save the houses', 3);
     announceGoals();
     if (e.combo >= 3 || e.kind === 'brute') slowFor = 0.07;
     if (isBoss(e.kind)) {
@@ -462,7 +495,7 @@ function frame(now: number): void {
   $('wave').textContent = sim.daily === undefined ? `Wave ${sim.wave}` : `Daily, wave ${sim.wave}`;
   $('storm-fill').style.height = `${Math.round(sim.charge * 100)}%`;
   $<HTMLButtonElement>('storm').disabled = sim.charge < 1;
-  $('hint').style.opacity = everKilled ? '0' : '1';
+  coach(real);
 }
 
 if (store.get(MUTE_KEY)) setMuted(true);
