@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Shakedown Village</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <canvas id="stage" aria-label="A snow globe with a tiny village. Drag to shake it."></canvas>
+    <div id="hud">
+      <div>
+        <div id="score">0</div>
+        <div id="best"></div>
+      </div>
+      <div id="right">
+        <div id="wave">Wave 1</div>
+        <button id="mute" type="button" aria-label="Mute sound" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor" />
+            <path id="mute-on" d="M16 9c2 2 2 4 0 6M18.500 6.500c4 4 4 7 0 11" />
+            <path id="mute-off" d="M16 9l6 6M22 9l-6 6" />
+          </svg>
+        </button>
+      </div>
+    </div>
+    <div id="hint">Drag in big, sharp swings to shake it</div>
+    <div id="choose" class="panel" hidden>
+      <h1 id="choose-title"></h1>
+      <p>Pick one to keep for this run</p>
+      <div id="cards"></div>
+    </div>
+    <div id="over" class="panel" hidden>
+      <h1>The village fell</h1>
+      <div id="final"></div>
+      <p id="final-best"></p>
+      <p id="final-stats"></p>
+      <button id="again" type="button">Shake again</button>
+    </div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
