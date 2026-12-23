@@ -393,22 +393,24 @@ function aimByKeys(): void {
 }
 window.addEventListener('keydown', (e) => {
   sound.unlock();
+  // Movement goes by where a key sits, so WASD works on any layout. Shortcuts go by the letter printed on it.
+  const letter = e.key.toLowerCase();
   if (DIRECTIONS[e.code]) {
     e.preventDefault();
     keys.add(e.code);
     aimByKeys();
   } else if (/^Digit[1-3]$/.test(e.code)) pick(Number(e.code[5]) - 1);
-  else if (e.code === 'KeyM' && !e.repeat) toggleMute();
+  else if (letter === 'm' && !e.repeat) toggleMute();
   else if (!$('help').hidden) {
-    if (e.code === 'KeyP') $('help').hidden = true;
+    if (letter === 'p') $('help').hidden = true;
   } else if (e.code === 'Space' && screen === 'run' && !hub.open) {
     e.preventDefault();
     sim.storm();
-  } else if ((e.code === 'Space' || e.code === 'KeyR') && (hub.open || screen === 'home')) {
+  } else if ((e.code === 'Space' || letter === 'r') && (hub.open || screen === 'home')) {
     if (e.target instanceof HTMLButtonElement && e.code === 'Space') return;
     e.preventDefault();
     again();
-  } else if (e.code === 'KeyP' && !e.repeat) {
+  } else if (letter === 'p' && !e.repeat) {
     if (hub.open && screen === 'home') goHome();
     else if (hub.open && sim.phase !== 'over') again();
     else pause();
@@ -563,6 +565,12 @@ function frame(now: number): void {
 
 if (store.get(MUTE_KEY)) setMuted(true);
 if (store.get(NO_MUSIC_KEY)) sound.setMusic(false);
-goHome();
+// A first visit goes straight into the lesson, where nothing bites until the first squash.
+const firstVisit = profile.runs === 0 && profile.xp === 0;
+if (!firstVisit) goHome();
 platform.loaded();
+if (firstVisit) {
+  renderer.stand = STANDS[profile.stand].colors;
+  start();
+}
 requestAnimationFrame(frame);
