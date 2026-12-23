@@ -4,10 +4,11 @@
     <meta charset="UTF-8" />
     <title>Shakedown Village</title>
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="./src/style.css" />
   </head>
-  <body>
+  <body data-screen="boot">
     <canvas id="stage" aria-label="A snow globe with a tiny village. Drag to shake it."></canvas>
     <div id="hud">
       <div>
@@ -63,6 +64,10 @@
         <p id="final-best"></p>
         <p id="final-stats"></p>
         <div id="earned"></div>
+        <button id="double" type="button" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM10 9l5 3-5 3z" /></svg>
+          <span id="double-label"></span>
+        </button>
         <button id="again" class="big" type="button"></button>
         <button id="to-home" type="button">Main menu</button>
         <p id="next"></p>
@@ -89,7 +94,7 @@
           <li>Shaking also strains the village. If the bar on the stand fills, the ground quakes.</li>
           <li>Squash several monsters quickly for a combo.</li>
           <li>Squashing monsters charges a snowstorm. Press Space or the Storm button to let it loose.</li>
-          <li>A boss arrives every fifth wave.</li>
+          <li>A boss arrives every fifth wave. Press P to pause.</li>
         </ul>
         <div id="settings">
           <button id="set-sound" type="button" role="switch">Sound</button>

@@ -5,6 +5,8 @@ import { Hub, type Tab } from './hub';
 import {
   activeGoals, DAILY_WAVE, dailyGlobe, dailyReward, dayOf, finishRun, loadProfile, newProfile, STANDS, streakToday,
 } from './meta';
+import * as platform from './platform';
+import { store } from './platform';
 import { Renderer } from './render';
 import { Sim, type GameEvent } from './sim';
 import { UPGRADES } from './upgrades';
@@ -23,23 +25,7 @@ const stage = $<HTMLCanvasElement>('stage');
 const renderer = new Renderer(stage);
 const sound = new Sound();
 
-/** Storage can be missing or blocked inside an iframe, and the game must still run. */
-const store = {
-  get(key: string): string | null {
-    try {
-      return localStorage.getItem(key);
-    } catch {
-      return null;
-    }
-  },
-  set(key: string, value: string): void {
-    try {
-      localStorage.setItem(key, value);
-    } catch {
-      // Not saved this time.
-    }
-  },
-};
+await platform.initPlatform((muted) => sound.setForced(muted));
 
 const newSeed = () => Math.floor(Math.random() * 2 ** 32);
 const today = () => dayOf(Date.now());
@@ -105,10 +91,13 @@ function reset(next: Sim): void {
 function start(daily?: number): void {
   show('run');
   reset(newRun(daily));
+  platform.setPlaying(true);
 }
 
 function goHome(): void {
+  if (onBreak) return;
   bankUnfinished();
+  platform.setPlaying(false);
   show('home');
   reset(newRun());
   drawHome();
@@ -131,17 +120,21 @@ function drawHome(): void {
 const hub = new Hub(profile, {
   today,
   play(world: WorldId) {
+    if (onBreak) return;
     bankUnfinished();
     profile.world = world;
     save();
     start();
   },
   playDaily() {
+    if (onBreak) return;
     bankUnfinished();
     start(today());
   },
   primary: again,
   home: goHome,
+  canDouble: platform.canReward,
+  double: watchToDouble,
   bought() {
     sound.chime();
     save();
@@ -159,12 +152,42 @@ function again(): void {
   if (sim.phase !== 'over') {
     paused = false;
     hub.close();
-  } else start(sim.daily === undefined ? undefined : today());
+    platform.setPlaying(sim.phase === 'playing');
+  } else void restartAfterBreak();
+}
+
+let onBreak = false;
+/** Between two runs is the one place a mid-game ad may appear, and never early on. */
+async function restartAfterBreak(): Promise<void> {
+  if (onBreak) return;
+  onBreak = true;
+  if (profile.runs >= 3) {
+    await platform.showAd('midgame', () => sound.setForced(true, 'ad'));
+    sound.setForced(false, 'ad');
+  }
+  onBreak = false;
+  start(sim.daily === undefined ? undefined : today());
+}
+
+/** An optional ad on the results screen that pays the run's snowflakes again. */
+async function watchToDouble(amount: number): Promise<boolean> {
+  if (onBreak) return false;
+  onBreak = true;
+  const watched = await platform.showAd('rewarded', () => sound.setForced(true, 'ad'));
+  sound.setForced(false, 'ad');
+  onBreak = false;
+  if (watched) {
+    profile.flakes += amount;
+    save();
+    sound.chime();
+  }
+  return watched;
 }
 
 function pause(): void {
   if (screen === 'home' || hub.open || sim.phase === 'over') return;
   paused = true;
+  platform.setPlaying(false);
   sim.aim(0, 0);
   hub.showPaused(sim.result());
 }
@@ -212,7 +235,9 @@ function showChoices(): void {
 
 function pick(index: number): void {
   if ($('choose').hidden || hub.open) return;
-  if (sim.choose(index)) $('choose').hidden = true;
+  if (!sim.choose(index)) return;
+  $('choose').hidden = true;
+  platform.setPlaying(true);
 }
 
 function showGameOver(): void {
@@ -235,6 +260,7 @@ function handle(e: GameEvent): void {
     if (e.combo >= 3 || e.kind === 'brute') slowFor = 0.07;
     if (isBoss(e.kind)) {
       slowFor = 0.5;
+      platform.celebrate();
       sound.tense = false;
     }
   }
@@ -246,10 +272,12 @@ function handle(e: GameEvent): void {
   }
   if (e.type === 'waveClear') {
     announceGoals();
+    platform.setPlaying(false);
     showChoices();
   }
   if (e.type === 'gameOver') {
     sound.tense = false;
+    platform.setPlaying(false);
     showGameOver();
   }
 }
@@ -303,7 +331,7 @@ window.addEventListener('keydown', (e) => {
   } else if (/^Digit[1-3]$/.test(e.code)) pick(Number(e.code[5]) - 1);
   else if (e.code === 'KeyM' && !e.repeat) toggleMute();
   else if (!$('help').hidden) {
-    if (e.code === 'Escape') $('help').hidden = true;
+    if (e.code === 'KeyP') $('help').hidden = true;
   } else if (e.code === 'Space' && screen === 'run' && !hub.open) {
     e.preventDefault();
     sim.storm();
@@ -311,7 +339,7 @@ window.addEventListener('keydown', (e) => {
     if (e.target instanceof HTMLButtonElement && e.code === 'Space') return;
     e.preventDefault();
     again();
-  } else if (e.code === 'Escape') {
+  } else if (e.code === 'KeyP' && !e.repeat) {
     if (hub.open && screen === 'home') goHome();
     else if (hub.open && sim.phase !== 'over') again();
     else pause();
@@ -440,4 +468,5 @@ function frame(now: number): void {
 if (store.get(MUTE_KEY)) setMuted(true);
 if (store.get(NO_MUSIC_KEY)) sound.setMusic(false);
 goHome();
+platform.loaded();
 requestAnimationFrame(frame);

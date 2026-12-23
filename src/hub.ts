@@ -34,6 +34,9 @@ export interface HubActions {
   /** The big button: another run, or back to the paused one. */
   primary(): void;
   home(): void;
+  canDouble(): boolean;
+  /** Shows a video and, if it was watched, pays the amount again. */
+  double(amount: number): Promise<boolean>;
   bought(): void;
   portrait(canvas: HTMLCanvasElement, kind: MonsterKind, met: boolean): void;
   today(): number;
@@ -55,6 +58,19 @@ export class Hub {
     }
     $('again').addEventListener('click', () => actions.primary());
     $('to-home').addEventListener('click', () => actions.home());
+    $('double').addEventListener('click', () => void this.double());
+  }
+
+  private async double(): Promise<void> {
+    const amount = this.payout?.total ?? 0;
+    const button = $<HTMLButtonElement>('double');
+    button.disabled = true;
+    const paid = await this.actions.double(amount);
+    button.disabled = false;
+    button.hidden = paid;
+    if (paid) $('earned').replaceChildren(flakes(amount * 2, '+'), ' earned, doubled!');
+    else $('double-label').textContent = 'No video right now, try later';
+    this.draw();
   }
 
   get open(): boolean {
@@ -106,6 +122,8 @@ export class Hub {
   }
 
   private show(): void {
+    $('double').hidden = !this.payout || this.payout.total === 0 || !this.actions.canDouble();
+    $('double-label').textContent = 'Watch a video to double it';
     this.draw();
     $('hub').hidden = false;
     $('list').scrollTop = 0;

@@ -444,6 +444,20 @@ p {
   margin: 16px auto 0;
   background: #7d2347;
 }
+#double {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  margin-top: 10px;
+  padding: 0 16px;
+  border-radius: 99px;
+  background: #2f86a6;
+}
+#double svg {
+  width: 24px;
+  height: 24px;
+}
 #help-body {
   width: min(620px, 100%);
 }
@@ -489,6 +503,9 @@ p {
 .head {
   padding: 8px 4px 0;
   text-align: left;
+}
+body[data-screen='boot'] > * {
+  visibility: hidden;
 }
 body[data-screen='home'] :is(#score, #best, #wave, #menu, #storm, #hint),
 body[data-screen='run'] #home,
@@ -547,6 +564,28 @@ body:has(.panel:not([hidden])) :is(#home, #storm) {
   }
   #hint {
     bottom: 126px;
+  }
+}
+@media (max-height: 420px) and (min-aspect-ratio: 11/10) {
+  #home-menu {
+    gap: 5px;
+  }
+  #logo {
+    margin: 0;
+    font-size: 32px;
+  }
+  #logo span {
+    display: inline;
+  }
+  #home .big {
+    padding: 6px;
+    font-size: 24px;
+  }
+  #home-world {
+    display: none;
+  }
+  #home-menu {
+    width: min(400px, 48vw);
   }
 }
 @media (max-width: 480px) {

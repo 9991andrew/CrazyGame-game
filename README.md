@@ -27,7 +27,7 @@ Node.js is only used for these tools. Players download plain static files.
 
 - Mouse or touch: drag anywhere
 - Keyboard: arrow keys or WASD to shake, 1 to 3 to pick an upgrade, Space for a
-  snowstorm, Space or R to play again, M to mute, Escape for the menu
+  snowstorm, Space or R to play again, M to mute, P to pause
 
 ## Layout
 
@@ -40,4 +40,8 @@ Node.js is only used for these tools. Players download plain static files.
 - `src/main.ts`: input, menus and the frame loop
 - `test/bots.ts`: simple automatic players that the balance tests use
 
-Not built yet: the CrazyGames SDK. Progress is saved in the browser until then.
+## CrazyGames
+
+`src/platform.ts` holds everything for their SDK: play events, saves tied to the player's account, and ads.
+Ads are written but off, because Basic Launch does not allow them. Set `ADS_ON` to `true` for Full Launch.
+Away from CrazyGames the game runs without the SDK and saves in the browser.

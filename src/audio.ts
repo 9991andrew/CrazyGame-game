@@ -8,6 +8,8 @@ const hz = (note: number) => 440 * Math.pow(2, (note - 69) / 12);
 /** All sound is synthesised, so there is nothing to download. */
 export class Sound {
   muted = false;
+  /** Reasons to stay silent whatever the player chose: the site's own mute, or an ad. */
+  private forced = new Set<string>();
   /** Quicker and darker while a boss is around. */
   tense = false;
   musicOn = true;
@@ -25,7 +27,7 @@ export class Sound {
       if (!this.ctx) {
         this.ctx = new AudioContext();
         this.out = this.ctx.createGain();
-        this.out.gain.value = this.muted ? 0 : 0.5;
+        this.out.gain.value = this.volume();
         this.out.connect(this.ctx.destination);
         this.music = this.ctx.createGain();
         this.music.gain.value = this.musicOn ? 1 : 0;
@@ -41,9 +43,19 @@ export class Sound {
     }
   }
 
+  private volume(): number {
+    return this.muted || this.forced.size > 0 ? 0 : 0.5;
+  }
+
   setMuted(muted: boolean): void {
     this.muted = muted;
-    if (this.out) this.out.gain.value = muted ? 0 : 0.5;
+    if (this.out) this.out.gain.value = this.volume();
+  }
+
+  setForced(on: boolean, reason = 'site'): void {
+    if (on) this.forced.add(reason);
+    else this.forced.delete(reason);
+    if (this.out) this.out.gain.value = this.volume();
   }
 
   setMusic(on: boolean): void {
