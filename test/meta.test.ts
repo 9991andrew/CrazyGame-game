@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { STEP } from '../src/config';
 import {
-  activeGoals, BOOK, buyPerk, completion, buyWorld, dailyGlobe, dailyReward, finishRun, levelOf, levelPay, loadProfile, newProfile, rankAt,
-  startCharge, useStand, xpNeeded, type RunResult,
+  activeGoals, BOOK, buyPerk, completion, buyWorld, dailyGlobe, dailyReward, finishRun, levelOf, levelPay, loadProfile, newest, newProfile, rankAt,
+  startCharge, useStand, withRun, xpNeeded, type RunResult,
 } from '../src/meta';
 import { Sim } from '../src/sim';
 import { WORLD_IDS } from '../src/worlds';
@@ -10,6 +10,24 @@ import { careful, idle, play } from './bots';
 
 const result = (over: Partial<RunResult> = {}): RunResult => ({
   world: 'village', score: 100, wave: 3, kills: 8, bestCombo: 2, byKind: {}, flawless: 0, calmWave: 1, ...over,
+});
+
+describe('saving', () => {
+  it('uses the newest copy, and starts fresh with none', () => {
+    const copy = (flakes: number, savedAt: number) => JSON.stringify({ ...newProfile(), flakes, savedAt });
+    expect(newest([copy(1, 100), copy(2, 200)]).flakes).toBe(2);
+    expect(newest([copy(1, 300), copy(2, 200)]).flakes).toBe(1);
+    expect(newest([copy(1, 0), copy(2, 0)]).flakes).toBe(1);
+    expect(newest([])).toEqual(newProfile());
+  });
+
+  it('banks a run in progress without touching the live profile', () => {
+    const p = newProfile();
+    const banked = withRun(p, result({ kills: 12 }));
+    expect(p).toEqual(newProfile());
+    expect(banked.runs).toBe(1);
+    expect(banked.xp).toBeGreaterThan(0);
+  });
 });
 
 describe('completion', () => {

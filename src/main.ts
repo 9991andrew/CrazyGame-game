@@ -4,8 +4,8 @@ import { BOSS_EVERY, isBoss, STEP } from './config';
 import { drawCard, flakes, Hub, type Tab } from './hub';
 import { iconSvg, type IconId } from './icons';
 import {
-  activeGoals, completion, DAILY_WAVE, dailyGlobe, dailyReward, dayOf, finishRun, levelOf, loadProfile, newProfile, PERK_IDS,
-  perkCost, startCharge, STANDS, streakToday, WORLD_COSTS,
+  activeGoals, completion, DAILY_WAVE, dailyGlobe, dailyReward, dayOf, finishRun, levelOf, newest, newProfile, PERK_IDS,
+  perkCost, startCharge, STANDS, streakToday, withRun, WORLD_COSTS,
 } from './meta';
 import * as platform from './platform';
 import { store } from './platform';
@@ -33,7 +33,7 @@ await platform.initPlatform((muted) => sound.setForced(muted), () => void adoptA
 const newSeed = () => Math.floor(Math.random() * 2 ** 32);
 const today = () => dayOf(Date.now());
 
-const profile = loadProfile(store.get(PROFILE_KEY));
+const profile = newest(store.all(PROFILE_KEY));
 if (!store.get(PROFILE_KEY)) {
   const old = Math.floor(Number(store.get(OLD_BEST_KEY)));
   if (old > 0) profile.best.village = old;
@@ -42,6 +42,7 @@ if (!store.get(PROFILE_KEY)) {
 let adopting = false;
 const save = () => {
   if (adopting) return;
+  profile.savedAt = Date.now();
   store.set(PROFILE_KEY, JSON.stringify(profile));
   platform.reportCompletion(completion(profile));
 };
@@ -50,8 +51,8 @@ const save = () => {
 async function adoptAccount(): Promise<void> {
   adopting = true;
   await new Promise((resolve) => setTimeout(resolve, 1500));
-  const saved = store.get(PROFILE_KEY);
-  if (saved) Object.assign(profile, loadProfile(saved));
+  const saved = store.all(PROFILE_KEY);
+  if (saved.length > 0) Object.assign(profile, newest(saved));
   adopting = false;
   save();
   if (screen === 'home' && !hub.open) goHome();
@@ -84,6 +85,12 @@ function showBest(): void {
     : (profile.best[sim.worldId] ?? 0);
   const label = sim.daily !== undefined ? "Today's best" : 'Best';
   $('best').textContent = best > 0 ? `${label} ${best.toLocaleString('en')}` : '';
+}
+
+/** Saves a run that is still going as if it ended here, so closing the page loses nothing. */
+function checkpoint(): void {
+  if (adopting || screen === 'home' || sim.phase === 'over' || sim.kills === 0) return;
+  store.set(PROFILE_KEY, JSON.stringify({ ...withRun(profile, sim.result()), savedAt: Date.now() }));
 }
 
 /** Leaving a run early still banks what it earned. */
@@ -345,6 +352,7 @@ function handle(e: GameEvent): void {
   if (e.type === 'waveClear') {
     announceGoals();
     platform.setPlaying(false);
+    checkpoint();
     showChoices();
   }
   if (e.type === 'gameOver') {
@@ -468,7 +476,13 @@ function drawSettings(): void {
   $('set-music').textContent = `Music: ${sound.musicOn ? 'on' : 'off'}`;
   $('set-music').setAttribute('aria-checked', String(sound.musicOn));
   const where = platform.savedIn();
-  $('saved').textContent = where === 'account'
+  const lost = platform.saveProblem();
+  const local = platform.cloudProblem();
+  $('saved').textContent = lost
+    ? `Progress cannot be saved here (${lost}).`
+    : local
+    ? `Progress is saved in this browser only (${local}).`
+    : where === 'account'
     ? `Progress is saved to your CrazyGames account, ${platform.playerName()}.`
     : where === 'guest'
       ? 'Progress is saved on this device. Log in to CrazyGames to keep it everywhere.'
@@ -504,8 +518,12 @@ $('set-reset').addEventListener('click', () => {
 });
 document.addEventListener('visibilitychange', () => {
   sound.sleep(document.hidden);
-  if (document.hidden) pause();
+  if (document.hidden) {
+    pause();
+    checkpoint();
+  }
 });
+window.addEventListener('pagehide', checkpoint);
 $('menu').addEventListener('click', () => {
   sound.unlock();
   $('menu').blur();

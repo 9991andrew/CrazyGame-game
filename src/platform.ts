@@ -6,8 +6,8 @@
 /** Ads are not allowed during Basic Launch. Switch this on when the game gets its Full Launch. */
 export const ADS_ON = false;
 
-/** A slow or blocked connection must not keep the player waiting. */
-const INIT_LIMIT = 4000;
+/** A connection that never answers must not keep the player waiting for good. */
+const INIT_LIMIT = 8000;
 
 interface AdCallbacks {
   adStarted(): void;
@@ -133,35 +133,57 @@ export function reportCompletion(percent: number): void {
   attempt((s) => s.game.reportGameCompletedPercentage(percent));
 }
 
-/** Saves to the player's CrazyGames account when there is one, and to this browser otherwise. */
+/** Why CrazyGames would not take the last save, if it would not. */
+let saveError: string | undefined;
+let copyFailed = false;
+export const saveProblem = (): string | undefined => (saveError && copyFailed ? saveError : undefined);
+export const cloudProblem = (): string | undefined => saveError;
+
+function noteError(error: unknown): void {
+  saveError = String((error as { code?: string } | undefined)?.code ?? 'unknown');
+  console.warn('CrazyGames did not save', error);
+}
+
+/** The browser keeps its own copy for each player, because CrazyGames sends saves off with a delay. */
+const copyKey = (key: string) => (sdk ? `snowglobesmash.${username ?? 'guest'}.${key}` : key);
+
+/** Saves to CrazyGames when the game runs there, and always to this browser as well. */
 export const store = {
-  get(key: string): string | null {
+  /** Every saved version of a value, the CrazyGames one first. */
+  all(key: string): string[] {
+    const found: (string | null)[] = [];
     if (sdk) {
       try {
-        return sdk.data.getItem(key);
-      } catch {
-        // The data module is off for this game: use the browser instead.
+        found.push(sdk.data.getItem(key));
+      } catch (error) {
+        noteError(error);
       }
     }
     try {
-      return localStorage.getItem(key);
+      found.push(localStorage.getItem(copyKey(key)));
     } catch {
-      return null;
+      // Storage is blocked in this browser.
     }
+    return found.filter((value) => value !== null && value !== undefined);
+  },
+  get(key: string): string | null {
+    return this.all(key)[0] ?? null;
   },
   set(key: string, value: string): void {
     if (sdk) {
       try {
-        sdk.data.setItem(key, value);
-        return;
-      } catch {
-        // As above.
+        const sent: unknown = sdk.data.setItem(key, value);
+        saveError = undefined;
+        if (sent instanceof Promise) sent.catch(noteError);
+      } catch (error) {
+        noteError(error);
       }
     }
     try {
-      localStorage.setItem(key, value);
+      localStorage.setItem(copyKey(key), value);
+      copyFailed = false;
     } catch {
-      // Not saved this time.
+      copyFailed = true;
     }
   },
 };

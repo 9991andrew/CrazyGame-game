@@ -130,6 +130,8 @@ const goalKind = (id: GoalId): GoalKind => GOALS[id];
 
 export interface Profile {
   version: 1;
+  /** When this was saved, to tell the newest copy. */
+  savedAt: number;
   flakes: number;
   /** All experience ever earned. The level follows from it. */
   xp: number;
@@ -149,7 +151,7 @@ export interface Profile {
 
 export function newProfile(): Profile {
   return {
-    version: 1, flakes: 0, xp: 0, runs: 0, world: 'village', owned: ['village'], best: {}, perks: {},
+    version: 1, savedAt: 0, flakes: 0, xp: 0, runs: 0, world: 'village', owned: ['village'], best: {}, perks: {},
     stand: 'cherry', stands: ['cherry'], book: {},
     goals: GOAL_IDS.map((id) => ({ id, level: 0, progress: 0 })),
     daily: { day: 0, best: 0, paid: false, streak: 0 },
@@ -169,6 +171,7 @@ export function loadProfile(text: string | null): Profile {
     return p;
   }
   if (!raw || typeof raw !== 'object') return p;
+  p.savedAt = whole(raw.savedAt, Number.MAX_SAFE_INTEGER);
   p.flakes = whole(raw.flakes);
   p.runs = whole(raw.runs);
   if (Array.isArray(raw.owned)) p.owned = WORLD_IDS.filter((id) => id === 'village' || raw.owned!.includes(id));
@@ -193,6 +196,17 @@ export function loadProfile(text: string | null): Profile {
   const d = raw.daily;
   if (d && typeof d === 'object') p.daily = { day: whole(d.day), best: whole(d.best), paid: d.paid === true, streak: whole(d.streak) };
   return p;
+}
+
+/** The most recently saved of several copies. The first one wins a tie. */
+export const newest = (copies: string[]): Profile =>
+  copies.map(loadProfile).reduce((best, p) => (p.savedAt > best.savedAt ? p : best), loadProfile(copies[0] ?? null));
+
+/** The profile as it would be if this run ended now. The original is left alone. */
+export function withRun(p: Profile, r: RunResult): Profile {
+  const copy = loadProfile(JSON.stringify(p));
+  finishRun(copy, r);
+  return copy;
 }
 
 export interface GoalView { name: string; icon: IconId; text: string; now: number; target: number; reward: number; done: boolean }
