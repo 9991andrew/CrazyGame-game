@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { STEP } from '../src/config';
 import {
-  activeGoals, buyPerk, buyWorld, dailyGlobe, dailyReward, finishRun, levelOf, levelPay, loadProfile, newProfile, rankAt,
+  activeGoals, BOOK, buyPerk, completion, buyWorld, dailyGlobe, dailyReward, finishRun, levelOf, levelPay, loadProfile, newProfile, rankAt,
   startCharge, useStand, xpNeeded, type RunResult,
 } from '../src/meta';
 import { Sim } from '../src/sim';
@@ -10,6 +10,18 @@ import { careful, idle, play } from './bots';
 
 const result = (over: Partial<RunResult> = {}): RunResult => ({
   world: 'village', score: 100, wave: 3, kills: 8, bestCombo: 2, byKind: {}, flawless: 0, calmWave: 1, ...over,
+});
+
+describe('completion', () => {
+  it('rises from the first globe to 100 when everything is found', () => {
+    const p = newProfile();
+    expect(completion(p)).toBe(5);
+    p.owned = [...WORLD_IDS];
+    for (const id of BOOK) p.book[id] = 1;
+    expect(completion(p)).toBe(66);
+    p.xp = 1e6;
+    expect(completion(p)).toBe(100);
+  });
 });
 
 describe('character level', () => {

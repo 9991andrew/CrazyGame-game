@@ -28,6 +28,7 @@ interface CrazySdk {
     gameplayStart(): void;
     gameplayStop(): void;
     happytime(): void;
+    reportGameCompletedPercentage(percent: number): void;
     settings?: Settings;
     addSettingsChangeListener(listener: (settings: Settings) => void): void;
   };
@@ -123,6 +124,14 @@ export function setPlaying(now: boolean): void {
 
 /** Marks a rare, big moment, such as beating a boss. */
 export const celebrate = (): void => attempt((s) => s.game.happytime());
+
+let reported = -1;
+/** Tells CrazyGames how far the player has come. It only ever moves forward. */
+export function reportCompletion(percent: number): void {
+  if (percent <= reported) return;
+  reported = percent;
+  attempt((s) => s.game.reportGameCompletedPercentage(percent));
+}
 
 /** Saves to the player's CrazyGames account when there is one, and to this browser otherwise. */
 export const store = {

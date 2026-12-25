@@ -49,6 +49,14 @@ export function levelOf(xp: number): { level: number; into: number; need: number
   return { level, into, need: xpNeeded(level) };
 }
 
+/** How much of the game has been seen, 0 to 100: globes, monsters and hero ranks count a third each. */
+export function completion(p: Profile): number {
+  const globes = p.owned.length / WORLD_IDS.length;
+  const monsters = BOOK.filter((id) => (p.book[id] ?? 0) > 0).length / BOOK.length;
+  const hero = (levelOf(p.xp).level - 1) / (RANKS.at(-1)!.level - 1);
+  return Math.floor((100 * (globes + monsters + Math.min(1, hero))) / 3);
+}
+
 /** Every level also starts runs with a bit more of the snowstorm ready. */
 export const startCharge = (level: number): number => Math.min(0.45, (level - 1) * 0.03);
 export const levelPay = (level: number): number => Math.min(120, 15 + 5 * level);

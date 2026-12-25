@@ -4,7 +4,7 @@ import { BOSS_EVERY, isBoss, STEP } from './config';
 import { drawCard, flakes, Hub, type Tab } from './hub';
 import { iconSvg, type IconId } from './icons';
 import {
-  activeGoals, DAILY_WAVE, dailyGlobe, dailyReward, dayOf, finishRun, levelOf, loadProfile, newProfile, PERK_IDS,
+  activeGoals, completion, DAILY_WAVE, dailyGlobe, dailyReward, dayOf, finishRun, levelOf, loadProfile, newProfile, PERK_IDS,
   perkCost, startCharge, STANDS, streakToday, WORLD_COSTS,
 } from './meta';
 import * as platform from './platform';
@@ -41,7 +41,9 @@ if (!store.get(PROFILE_KEY)) {
 /** True while an account is being read, so a guest's progress cannot overwrite it. */
 let adopting = false;
 const save = () => {
-  if (!adopting) store.set(PROFILE_KEY, JSON.stringify(profile));
+  if (adopting) return;
+  store.set(PROFILE_KEY, JSON.stringify(profile));
+  platform.reportCompletion(completion(profile));
 };
 
 /** After a log-in, the account's own progress wins. A new account keeps what the guest had. */
@@ -570,6 +572,7 @@ if (store.get(NO_MUSIC_KEY)) sound.setMusic(false);
 const firstVisit = profile.runs === 0 && profile.xp === 0;
 if (!firstVisit) goHome();
 platform.loaded();
+platform.reportCompletion(completion(profile));
 if (firstVisit) {
   renderer.stand = STANDS[profile.stand].colors;
   start();
